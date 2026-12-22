@@ -2,6 +2,9 @@ package com.duskbrood.game
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
 import android.opengl.GLSurfaceView
 import android.os.Build
 import android.os.Bundle
@@ -10,6 +13,7 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.widget.Toast
 import android.window.OnBackInvokedDispatcher
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
@@ -26,7 +30,7 @@ class MainActivity : Activity() {
         val save = Save(this)
         audio = Audio(this, save)
         view = GLSurfaceView(this)
-        game = Game(assets, save, audio, { kind -> buzz(kind) }) { runOnUiThread { moveTaskToBack(true) } }
+        game = Game(assets, save, audio, { kind -> buzz(kind) }, { runOnUiThread { moveTaskToBack(true) } }, ::openPolicy)
         view.setEGLContextClientVersion(2)
         view.setEGLConfigChooser(8, 8, 8, 0, 0, 0)
         view.preserveEGLContextOnPause = true
@@ -57,6 +61,14 @@ class MainActivity : Activity() {
     }
 
     private fun post(kind: Int, id: Int, x: Float, y: Float) = view.queueEvent { game.touch(kind, id, x, y) }
+
+    private fun openPolicy() = runOnUiThread {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/proobker/duskbrood/blob/main/docs/privacy-policy.md")))
+        } catch (e: ActivityNotFoundException) {
+            Toast.makeText(this, "No browser found", Toast.LENGTH_LONG).show()
+        }
+    }
 
     private fun buzz(kind: Int) = runOnUiThread { view.performHapticFeedback(kind) }
 

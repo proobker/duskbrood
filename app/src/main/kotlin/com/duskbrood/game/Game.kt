@@ -30,7 +30,7 @@ private fun fade(color: Int, a: Float) = (color and 0xFFFFFF) or (((color ushr 2
 /** Screens, input and drawing. Everything here runs on the GL thread. Units: one art pixel. */
 class Game(
     private val assets: AssetManager, private val save: Save, private val audio: Audio,
-    private val haptic: (Int) -> Unit, private val exit: () -> Unit,
+    private val haptic: (Int) -> Unit, private val exit: () -> Unit, private val openPolicy: () -> Unit,
 ) : WorldEvents {
     private var g: Gfx? = null
     private val fx = Fx()
@@ -171,7 +171,7 @@ class Game(
             Screen.STAGES -> stages(g)
             Screen.UPGRADES -> upgrades(g)
             Screen.GOALS -> goals(g)
-            Screen.SETTINGS -> { backdrop(g); header(g, "Settings"); toggles(g, top + 60f); backButton(g) }
+            Screen.SETTINGS -> { backdrop(g); header(g, "Settings"); if (button(g, "Privacy policy", left, toggles(g, top + 60f), col)) openPolicy(); backButton(g) }
             Screen.RESULT -> result(g)
         }
         g.flush()
