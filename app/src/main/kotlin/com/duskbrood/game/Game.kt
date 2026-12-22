@@ -1,0 +1,623 @@
+package com.duskbrood.game
+
+import android.content.res.AssetManager
+import android.view.HapticFeedbackConstants
+import com.duskbrood.sim.*
+import kotlin.math.abs
+import kotlin.math.floor
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+
+private const val BG = 0xFF0E0B1A.toInt()
+private const val PANEL = 0xF01A1530.toInt()
+private const val EDGE = 0xFF4A3F73.toInt()
+private const val EMBER = 0xFFFF9A3C.toInt()
+private const val BONE = 0xFFF2E6CF.toInt()
+private const val DIM = 0xFFA79FC4.toInt()
+private const val GOLD = 0xFFFFD75E.toInt()
+private const val BLOOD = 0xFFE0384A.toInt()
+private const val CYAN = 0xFF6FE3F0.toInt()
+private const val GREEN = 0xFF7FE08A.toInt()
+private const val STEP = 1f / 60f
+
+private enum class Screen { MENU, HEROES, STAGES, UPGRADES, GOALS, SETTINGS, PLAY, RESULT }
+
+private fun clock(s: Int) = "${s / 60}:${(s % 60).toString().padStart(2, '0')}"
+private fun fade(color: Int, a: Float) = (color and 0xFFFFFF) or (((color ushr 24) * a.coerceIn(0f, 1f)).toInt() shl 24)
+
+/** Screens, input and drawing. Everything here runs on the GL thread. Units: one art pixel. */
+class Game(
+    private val assets: AssetManager, private val save: Save, private val audio: Audio,
+    private val haptic: (Int) -> Unit, private val exit: () -> Unit,
+) : WorldEvents {
+    private var g: Gfx? = null
+    private val fx = Fx()
+    var insetTop = 0f
+
+    private var scale = 5f
+    private var w = 216f
+    private var h = 480f
+    private var top = 0f
+
+    private var screen = Screen.MENU
+    private var world: World? = null
+    private var paused = false
+    private var t = 0f               // seconds since launch
+    private var opened = 0f          // when the current screen or overlay appeared
+    private var lastNano = 0L
+    private var acc = 0f
+    private var lastPhase = Phase.PLAYING
+    private var endTimer = 0f
+    private var banishing = false
+    private var bannerText = ""
+    private var bannerUntil = 0f
+    private var hurtFlash = 0f
+    private var shake = 0f
+    private var newGoals: List<Goal> = emptyList()
+    private var newBest = false
+
+    // one finger drives everything
+    private var finger = -1
+    private var downX = 0f; private var downY = 0f; private var downAt = 0f
+    private var curX = 0f; private var curY = 0f
+    private var dragged = false
+    private var tapX = -1f; private var tapY = -1f
+    private var stickX = 0f; private var stickY = 0f
+
+    init {
+        save.claimStash()
+        audio.music(R.raw.music_menu)
+    }
+
+    // ---- lifecycle
+
+    fun surfaceCreated() { g = Gfx(assets); lastNano = 0 }
+
+    fun resize(pw: Int, ph: Int) {
+        g!!.resize(pw, ph)
+        scale = max(1f, floor(min(pw / 200f, ph / 360f)))
+        w = pw / scale; h = ph / scale
+    }
+
+    fun background() {
+        val wo = world
+        if (screen == Screen.PLAY && wo != null && endTimer == 0f) {
+            save.stash(wo.gold)
+            if (!paused) { paused = true; opened = t }
+        }
+        finger = -1; lastNano = 0
+    }
+
+    fun back() {
+        when {
+            screen == Screen.PLAY -> if (endTimer == 0f) { paused = !paused; opened = t; finger = -1 }
+            screen == Screen.MENU -> exit()
+            else -> go(Screen.MENU)
+        }
+    }
+
+    fun touch(kind: Int, id: Int, x: Float, y: Float) {
+        val ux = x / scale; val uy = y / scale
+        when (kind) {
+            0 -> if (finger == -1) {
+                finger = id; downX = ux; downY = uy; curX = ux; curY = uy; stickX = ux; stickY = uy; downAt = t; dragged = false
+            }
+            1 -> if (id == finger) {
+                curX = ux; curY = uy
+                if (hypot(ux - downX, uy - downY) > 8f) dragged = true
+                val d = hypot(ux - stickX, uy - stickY)
+                if (d > 26f) { stickX = ux - (ux - stickX) / d * 26f; stickY = uy - (uy - stickY) / d * 26f }
+            }
+            2 -> if (id == finger) {
+                // Ignore touches that began before the overlay did, so steering never picks a card
+                if (!dragged && downAt > opened + .2f) { tapX = ux; tapY = uy }
+                finger = -1
+            }
+            else -> finger = -1
+        }
+    }
+
+    private fun go(s: Screen) {
+        if (screen == Screen.PLAY || (screen == Screen.RESULT && s != Screen.RESULT)) audio.music(R.raw.music_menu)
+        screen = s; opened = t; world = if (s == Screen.RESULT) world else null
+    }
+
+    private fun startRun() {
+        world = World(save.hero, save.stage, save.perks(), System.nanoTime(), this)
+        fx.clear()
+        screen = Screen.PLAY; opened = t; paused = false; acc = 0f; lastPhase = Phase.PLAYING; endTimer = 0f
+        banishing = false; bannerUntil = 0f; hurtFlash = 0f; shake = 0f; finger = -1
+        audio.music(R.raw.music_run)
+    }
+
+    private fun endRun() {
+        val wo = world!!
+        newBest = wo.time.toInt() > save.stageBest(wo.stage)
+        newGoals = save.finish(wo)
+        go(Screen.RESULT)
+    }
+
+    // ---- WorldEvents
+
+    override fun sfx(s: Sfx) {
+        audio.play(s)
+        if (s == Sfx.LEVEL || s == Sfx.CHEST || s == Sfx.EVOLVE) buzz(HapticFeedbackConstants.LONG_PRESS)
+    }
+    override fun damage(x: Float, y: Float, amount: Int, crit: Boolean) = fx.number(x, y, amount, crit)
+    override fun died(x: Float, y: Float, type: Foe) = fx.burst(x, y, if (type.boss) 60 else 5, when (type) {
+        Foe.GHOUL, Foe.SPIDER -> GREEN; Foe.SKELETON, Foe.STAG -> BONE; Foe.WISP, Foe.SHADE -> CYAN; Foe.BAT, Foe.WIDOW -> BLOOD; else -> EMBER
+    })
+    override fun shake(amount: Float) { if (save.shake) shake = max(shake, amount) }
+    override fun banner(text: String) { bannerText = text; bannerUntil = t + 2.5f }
+    override fun hurt() { hurtFlash = 1f; buzz(HapticFeedbackConstants.VIRTUAL_KEY) }
+    private fun buzz(k: Int) { if (save.haptics) haptic(k) }
+
+    // ---- frame
+
+    fun frame() {
+        val g = g ?: return
+        val now = System.nanoTime()
+        val dt = if (lastNano == 0L) STEP else min((now - lastNano) / 1e9f, .1f)
+        lastNano = now
+        t += dt
+        top = insetTop / scale + 4f
+        g.begin(BG)
+        when (screen) {
+            Screen.PLAY -> play(g, dt)
+            Screen.MENU -> menu(g)
+            Screen.HEROES -> heroes(g)
+            Screen.STAGES -> stages(g)
+            Screen.UPGRADES -> upgrades(g)
+            Screen.GOALS -> goals(g)
+            Screen.SETTINGS -> { backdrop(g); header(g, "Settings"); toggles(g, top + 60f); backButton(g) }
+            Screen.RESULT -> result(g)
+        }
+        g.flush()
+        tapX = -1f; tapY = -1f
+    }
+
+    private fun play(g: Gfx, dt: Float) {
+        val wo = world!!
+        val running = !paused && wo.phase == Phase.PLAYING
+        if (running) {
+            steer(wo)
+            acc += dt
+            while (acc >= STEP && wo.phase == Phase.PLAYING) { wo.update(STEP); acc -= STEP }
+        }
+        if (!paused) { fx.update(dt); hurtFlash = max(0f, hurtFlash - dt * 3); shake = max(0f, shake - dt * 2.5f) }
+        if (wo.phase != lastPhase) {
+            lastPhase = wo.phase; opened = t; banishing = false; acc = 0f
+            if (wo.phase != Phase.PLAYING) finger = -1
+            if (wo.phase == Phase.DEAD || wo.phase == Phase.WON) endTimer = t + if (wo.phase == Phase.WON) 2.6f else 1.6f
+        }
+        drawWorld(g, wo)
+        g.camera(0f, 0f, scale)
+        hud(g, wo)
+        when {
+            paused -> pauseMenu(g, wo)
+            wo.phase == Phase.LEVEL_UP -> levelUp(g, wo)
+            wo.phase == Phase.CHEST -> chest(g, wo)
+            endTimer > 0f -> {
+                val won = wo.phase == Phase.WON
+                g.rect(0f, 0f, w, h, fade(if (won) 0xFFFFC070.toInt() else 0xFF000000.toInt(), (1f - (endTimer - t) / 2f) * .75f))
+                g.text(if (won) "Dawn breaks!" else "You fell", w / 2, h * .4f, if (won) BONE else BLOOD, 3f, .5f)
+                if (t > endTimer) endRun()
+            }
+        }
+    }
+
+    private fun steer(wo: World) {
+        wo.moveX = 0f; wo.moveY = 0f
+        if (finger == -1) return
+        val dx = curX - stickX; val dy = curY - stickY
+        val d = hypot(dx, dy)
+        if (d < 2.5f) return
+        val m = min(1f, d / 14f) / d
+        wo.moveX = dx * m; wo.moveY = dy * m
+    }
+
+    // ---- world drawing
+
+    private val order = IntArray(World.MAX_FOES)
+    private var ordered = 0
+
+    /** Keeps foes sorted by y for overlap. Nearly sorted between frames, so insertion sort is cheap. */
+    private fun sortFoes(wo: World) {
+        var k = 0
+        for (i in 0 until ordered) if (order[i] < wo.foeCount) order[k++] = order[i]
+        for (i in ordered until wo.foeCount) order[k++] = i
+        ordered = k
+        for (i in 1 until ordered) {
+            val v = order[i]; val y = wo.foeY[v]
+            var j = i - 1
+            while (j >= 0 && wo.foeY[order[j]] > y) { order[j + 1] = order[j]; j-- }
+            order[j + 1] = v
+        }
+    }
+
+    private fun ground(s: Spr) = s == Spr.S_HALO || s == Spr.S_SUN || s == Spr.S_PUDDLE || s == Spr.S_PLAGUE
+
+    private fun shots(g: Gfx, wo: World, ground: Boolean) {
+        val f = (t * 10).toInt()
+        for (i in 0 until wo.shotCount) {
+            val s = wo.shotSpr[i]
+            if (ground(s) != ground) continue
+            val k = wo.shotScale[i]
+            g.spr(s, wo.shotX[i], wo.shotY[i], if (wo.shotFlip[i]) -k else k, k, f, wo.shotRot[i], fade(-1, wo.shotAlpha[i]))
+        }
+    }
+
+    private fun drawWorld(g: Gfx, wo: World) {
+        val sx = if (shake > 0) sin(t * 71f) * shake * 5f else 0f
+        val sy = if (shake > 0) sin(t * 93f) * shake * 5f else 0f
+        // Snap to whole screen pixels so tiles never show seams
+        val cx = floor((wo.px - w / 2 + sx) * scale) / scale
+        val cy = floor((wo.py - h / 2 + sy) * scale) / scale
+        g.camera(cx, cy, scale)
+
+        val tile = wo.stage.tile
+        for (ty in floor(cy / 32).toInt()..floor((cy + h) / 32).toInt()) for (tx in floor(cx / 32).toInt()..floor((cx + w) / 32).toInt()) {
+            var r = tx * 374761393 + ty * 668265263
+            r = (r xor (r ushr 13)) * 1274126177
+            r = (r xor (r ushr 16)) and 15
+            g.spr(tile, tx * 32f + 16, ty * 32f + 16, frame = if (r < 12) 0 else r - 12)
+        }
+        g.spr(Spr.GLOW, wo.px, wo.py, 3.4f, color = 0x38FFB060)
+
+        shots(g, wo, true)
+        for (i in 0 until wo.dropCount) {
+            val s = wo.dropSpr[i]; val x = wo.dropX[i]; val y = wo.dropY[i]
+            if (x < cx - 12 || x > cx + w + 12 || y < cy - 12 || y > cy + h + 12) continue
+            if (s == Spr.CHEST) g.spr(Spr.GLOW, x, y, .8f + sin(t * 4) * .1f, color = 0x90FFD75E.toInt())
+            g.spr(s, x, y + sin(t * 4 + x) * 1.2f)
+        }
+        sortFoes(wo)
+        for (k in 0 until ordered) {
+            val i = order[k]
+            val x = wo.foeX[i]; val y = wo.foeY[i]
+            if (x < cx - 40 || x > cx + w + 40 || y < cy - 40 || y > cy + h + 40) continue
+            val s = wo.foeType[i].spr
+            val z = if (wo.foeElite[i]) 1.4f else 1f
+            g.spr(Spr.SHADOW, x, y + s.h * z / 2, s.w * z / 16f)
+            g.spr(s, x, y, if (wo.px < x) -z else z, z, (t * 5 + i * .37f).toInt(), 0f,
+                if (wo.foeElite[i]) 0xFFFFD890.toInt() else -1, if (wo.foeFlash[i] > 0) .85f else 0f)
+        }
+        if (wo.phase != Phase.DEAD) {
+            val s = wo.hero.spr
+            g.spr(Spr.SHADOW, wo.px, wo.py + s.h / 2)
+            val blink = wo.invuln > 0 && (t * 20).toInt() % 2 == 0
+            g.spr(s, wo.px, wo.py, if (wo.faceX < 0) -1f else 1f, 1f, if (wo.moving) (t * 9).toInt() else 0, flash = if (blink) .7f else 0f)
+        }
+        shots(g, wo, false)
+        fx.draw(g)
+        if (wo.hp < wo.maxHp && wo.phase != Phase.DEAD) bar(g, wo.px - 10, wo.py + 13, 20f, 3f, wo.hp / wo.maxHp, BLOOD)
+    }
+
+    private fun bar(g: Gfx, x: Float, y: Float, bw: Float, bh: Float, v: Float, color: Int) {
+        g.rect(x - 1, y - 1, bw + 2, bh + 2, 0xE00A0814.toInt())
+        g.rect(x, y, bw * v.coerceIn(0f, 1f), bh, color)
+    }
+
+    private fun hud(g: Gfx, wo: World) {
+        if (hurtFlash > 0) g.rect(0f, 0f, w, h, fade(0x60E02030, hurtFlash))
+        bar(g, 4f, top, w - 8, 5f, wo.xp / wo.xpNeed, CYAN)
+        g.text("Lv ${wo.level}", 5f, top + 9, BONE)
+        g.text(clock(min(wo.time, RUN_SECONDS).toInt()), w / 2, top + 9, BONE, 2f, .5f)
+        g.spr(Spr.I_SKULL, w - 34, top + 14, .6f); g.text("${wo.kills}", w - 40, top + 9, BONE, align = 1f)
+        g.spr(Spr.COIN, w - 34, top + 26); g.text("${wo.gold}", w - 40, top + 21, GOLD, align = 1f)
+        var x = 5f
+        for (i in wo.weaponLevel.indices) if (wo.weaponLevel[i] > 0) {
+            g.spr(Weapon.entries[i].icon, x + 6, top + 28, .75f, color = if (wo.evolved[i]) GOLD else -1); x += 13
+        }
+        x = 5f
+        for (i in wo.passiveLevel.indices) if (wo.passiveLevel[i] > 0) { g.spr(Passive.entries[i].icon, x + 6, top + 41, .6f); x += 13 }
+        val b = wo.bossIndex()
+        if (b >= 0) {
+            g.text(when (wo.foeType[b]) { Foe.STAG -> "The Hollow Stag"; Foe.WIDOW -> "The Weeping Widow"; else -> "The Duskbrood" }, w / 2, h - 30, BONE, align = .5f)
+            bar(g, 20f, h - 18, w - 40, 6f, wo.foeHp[b] / wo.foeMaxHp[b], BLOOD)
+        }
+        if (t < bannerUntil) {
+            val a = min(1f, (bannerUntil - t) * 2)
+            g.rect(0f, h * .24f - 5, w, 26f, fade(0xB00A0814.toInt(), a))
+            val size = if (g.textWidth(bannerText, 2f) > w - 8) 1f else 2f
+            g.text(bannerText, w / 2, h * .24f + (if (size == 1f) 3f else -2f), fade(EMBER, a), size, .5f)
+        }
+        if (save.runs == 0 && wo.time < 7f && wo.phase == Phase.PLAYING) {
+            g.text("Drag anywhere to move", w / 2, h * .68f, BONE, align = .5f)
+            g.text("Your attacks are automatic", w / 2, h * .68f + 13, DIM, align = .5f)
+        }
+        if (paused || wo.phase != Phase.PLAYING) return
+        if (finger != -1) {
+            g.spr(Spr.GLOW, stickX, stickY, .9f, color = 0x30FFFFFF)
+            g.spr(Spr.GLOW, curX, curY, .4f, color = 0x70FFFFFF)
+        }
+        g.spr(Spr.I_PAUSE, w - 13, top + 18)
+        if (tapped(w - 27, top + 6, 27f, 28f)) { paused = true; opened = t; finger = -1; audio.play(Sfx.CLICK) }
+    }
+
+    // ---- widgets
+
+    private fun tapped(x: Float, y: Float, bw: Float, bh: Float) = tapX >= x && tapX < x + bw && tapY >= y && tapY < y + bh
+
+    private fun panel(g: Gfx, x: Float, y: Float, bw: Float, bh: Float, fill: Int = PANEL, edge: Int = EDGE) {
+        g.rect(x + 1, y, bw - 2, bh, edge); g.rect(x, y + 1, bw, bh - 2, edge)
+        g.rect(x + 1, y + 1, bw - 2, bh - 2, fill or 0xFF000000.toInt())
+    }
+
+    /** Panel that reacts to touch. Returns true on tap. */
+    private fun press(g: Gfx, x: Float, y: Float, bw: Float, bh: Float, edge: Int = EDGE, fill: Int = PANEL): Boolean {
+        val held = finger != -1 && !dragged && curX >= x && curX < x + bw && curY >= y && curY < y + bh && downAt > opened
+        panel(g, x, y, bw, bh, if (held) 0xFF33295A.toInt() else fill, edge)
+        val hit = tapped(x, y, bw, bh)
+        if (hit) { audio.play(Sfx.CLICK); buzz(HapticFeedbackConstants.VIRTUAL_KEY) }
+        return hit
+    }
+
+    private fun button(g: Gfx, label: String, x: Float, y: Float, bw: Float, bh: Float = 24f, main: Boolean = false, on: Boolean = true): Boolean {
+        val hit = press(g, x, y, bw, bh, if (main) GOLD else EDGE, if (main) 0xFFA8431C.toInt() else PANEL)
+        val s = if (main && g.textWidth(label, 2f) < bw - 8) 2f else 1f
+        g.text(label, x + bw / 2, y + bh / 2 - 4 * s, if (on) BONE else 0xFF6A628A.toInt(), s, .5f)
+        return hit && on
+    }
+
+    private fun wrap(g: Gfx, s: String, x: Float, y: Float, maxW: Float, color: Int): Float {
+        var line = ""; var cy = y
+        for (word in s.split(' ')) {
+            val next = if (line.isEmpty()) word else "$line $word"
+            if (g.textWidth(next) > maxW && line.isNotEmpty()) { g.text(line, x, cy, color); cy += 10; line = word } else line = next
+        }
+        g.text(line, x, cy, color)
+        return cy + 10
+    }
+
+    /** Menus sit in a centred column so tablets look right too. */
+    private val col get() = min(w - 16, 210f)
+    private val left get() = (w - col) / 2
+
+    private fun backdrop(g: Gfx) {
+        g.camera(0f, 0f, scale)
+        val tile = save.stage.tile
+        val off = (t * 6) % 32
+        var y = -off
+        while (y < h) { var x = -off; while (x < w) { g.spr(tile, x + 16, y + 16, color = 0xFF8A80B0.toInt()); x += 32 }; y += 32 }
+    }
+
+    private fun header(g: Gfx, title: String) {
+        g.text(title, w / 2, top + 8, BONE, 2f, .5f)
+        g.spr(Spr.COIN, w / 2 - g.textWidth("${save.gold}") / 2 - 7, top + 38)
+        g.text("${save.gold}", w / 2, top + 34, GOLD, align = .5f)
+    }
+
+    private fun backButton(g: Gfx) { if (button(g, "Back", left, h - 36, col)) go(Screen.MENU) }
+
+    // ---- menus
+
+    private fun menu(g: Gfx) {
+        backdrop(g)
+        g.spr(Spr.GLOW, w / 2, h * .17f, 4f, 2f, color = 0x50FF7030)
+        g.spr(Spr.LOGO, w / 2, h * .17f + sin(t * 1.6f) * 2)
+        header2(g)
+        val hy = h * .40f
+        g.spr(Spr.GLOW, w / 2, hy, 2f, color = 0x60FFB060)
+        g.spr(Spr.SHADOW, w / 2, hy + 30, 3f)
+        g.spr(save.hero.spr, w / 2, hy, 3f, frame = (t * 6).toInt())
+        g.text(save.hero.title, w / 2, hy + 38, BONE, align = .5f)
+        g.text(save.stage.title + "  best " + clock(save.stageBest(save.stage)), w / 2, hy + 50, DIM, align = .5f)
+
+        val half = (col - 6) / 2
+        var y = h - 146
+        if (button(g, "Play", left, y, col, 38f, main = true)) return startRun()
+        y += 44
+        if (button(g, "Heroes", left, y, half)) go(Screen.HEROES)
+        if (button(g, "Stages", left + half + 6, y, half)) go(Screen.STAGES)
+        y += 30
+        val canBuy = Perk.entries.any { save.rank(it) < it.max && save.gold >= save.price(it) }
+        if (button(g, "Upgrades", left, y, half)) go(Screen.UPGRADES)
+        if (canBuy) g.rect(left + half - 7, y + 3, 4f, 4f, EMBER)
+        if (button(g, "Goals", left + half + 6, y, half)) go(Screen.GOALS)
+        y += 30
+        if (button(g, "Settings", left, y, col)) go(Screen.SETTINGS)
+    }
+
+    private fun header2(g: Gfx) {
+        g.spr(Spr.COIN, left + 5, top + 8); g.text("${save.gold}", left + 12, top + 4, GOLD)
+        val done = Goal.entries.count { save.claimed(it) }
+        g.text("Goals $done/${Goal.entries.size}", left + col, top + 4, DIM, align = 1f)
+    }
+
+    private fun heroes(g: Gfx) {
+        backdrop(g); header(g, "Heroes")
+        var y = top + 54
+        for (he in Hero.entries) {
+            val own = save.owns(he)
+            if (press(g, left, y, col, 60f, if (save.hero == he) EMBER else EDGE)) {
+                if (own) save.hero = he
+                else if (save.buy(he)) { save.hero = he; save.payGoals(); audio.play(Sfx.EVOLVE) }
+            }
+            g.spr(he.spr, left + 24, y + 29, 2f, frame = if (save.hero == he) (t * 6).toInt() else 0, color = if (own) -1 else 0xFF3A3358.toInt())
+            g.text(he.title, left + 48, y + 7, BONE)
+            wrap(g, he.desc, left + 48, y + 20, col - 54, DIM)
+            g.spr(he.weapon.icon, left + 54, y + 49, .75f); g.text(he.weapon.title, left + 63, y + 45, CYAN)
+            if (!own) price(g, he.cost, left + col - 6, y + 7)
+            else if (save.hero == he) g.text("Chosen", left + col - 6, y + 7, EMBER, align = 1f)
+            y += 65
+        }
+        backButton(g)
+    }
+
+    private fun price(g: Gfx, cost: Int, right: Float, y: Float) {
+        g.text("$cost", right, y, if (save.gold >= cost) GOLD else 0xFF8A7A50.toInt(), align = 1f)
+        g.spr(Spr.COIN, right - g.textWidth("$cost") - 6, y + 4)
+    }
+
+    private fun stages(g: Gfx) {
+        backdrop(g); header(g, "Stages")
+        var y = top + 58
+        for (s in Stage.entries) {
+            val open = save.unlocked(s)
+            if (press(g, left, y, col, 66f, if (save.stage == s) EMBER else EDGE) && open) save.stage = s
+            g.spr(s.tile, left + 25, y + 33, 1.3f, color = if (open) -1 else 0xFF40385C.toInt())
+            if (!open) g.spr(Spr.I_LOCK, left + 25, y + 33)
+            g.text(s.title, left + 52, y + 8, if (open) BONE else DIM)
+            val ny = wrap(g, if (open) s.desc else "Survive 5:00 in the ${Stage.entries[s.ordinal - 1].title}", left + 52, y + 21, col - 58, DIM)
+            if (open) g.text("Best ${clock(save.stageBest(s))}   Wins ${save.wins(s)}", left + 52, max(ny + 2, y + 46), CYAN)
+            y += 72
+        }
+        backButton(g)
+    }
+
+    private fun upgrades(g: Gfx) {
+        backdrop(g); header(g, "Upgrades")
+        val y0 = top + 52
+        val rh = min(34f, (h - 44 - y0) / Perk.entries.size)
+        for ((i, k) in Perk.entries.withIndex()) {
+            val y = y0 + i * rh
+            val r = save.rank(k)
+            val full = r >= k.max
+            val can = !full && save.gold >= save.price(k)
+            if (press(g, left, y, col, rh - 3, if (can) EMBER else EDGE) && save.buy(k)) audio.play(Sfx.LEVEL)
+            val m = y + (rh - 3) / 2
+            g.spr(k.icon, left + 13, m, if (k == Perk.REVIVE) .8f else 1f)
+            g.text(k.title, left + 26, m - 11, BONE)
+            g.text(k.desc, left + 26, m + 1, DIM)
+            if (full) g.text("Max", left + col - 6, m - 11, GREEN, align = 1f) else price(g, save.price(k), left + col - 6, m - 11)
+            for (p in 0 until k.max) g.rect(left + col - 6 - (k.max - p) * 6, m + 4, 4f, 4f, if (p < r) EMBER else 0xFF3A3358.toInt())
+        }
+        backButton(g)
+    }
+
+    private fun goals(g: Gfx) {
+        backdrop(g); header(g, "Goals")
+        val y0 = top + 52
+        val rh = min(23f, (h - 42 - y0) / Goal.entries.size)
+        for ((i, q) in Goal.entries.withIndex()) goalRow(g, q, y0 + i * rh, rh)
+        backButton(g)
+    }
+
+    private fun goalRow(g: Gfx, q: Goal, y: Float, rh: Float) {
+        val done = save.claimed(q)
+        panel(g, left, y, col, rh - 2, edge = if (done) 0xFF3F7A50.toInt() else EDGE)
+        val v = min(q.value(save), q.target)
+        if (!done) g.rect(left + 1, y + rh - 5, (col - 2) * v / q.target, 2f, EMBER)
+        g.text(q.title, left + 6, y + rh / 2 - 6, if (done) GREEN else BONE)
+        if (done) g.text("Done", left + col - 6, y + rh / 2 - 6, GREEN, align = 1f)
+        else { g.text("${q.gold}", left + col - 6, y + rh / 2 - 6, GOLD, align = 1f) }
+    }
+
+    private fun toggles(g: Gfx, y0: Float): Float {
+        var y = y0
+        fun row(name: String, on: Boolean, set: (Boolean) -> Unit) {
+            if (press(g, left, y, col, 26f)) set(!on)
+            g.text(name, left + 10, y + 9, BONE)
+            g.text(if (on) "On" else "Off", left + col - 10, y + 9, if (on) GREEN else DIM, align = 1f)
+            y += 31
+        }
+        row("Sound", save.sound) { save.sound = it }
+        row("Music", save.music) { save.music = it; audio.refresh() }
+        row("Vibration", save.haptics) { save.haptics = it }
+        row("Screen shake", save.shake) { save.shake = it }
+        return y
+    }
+
+    // ---- overlays
+
+    private fun pauseMenu(g: Gfx, wo: World) {
+        g.rect(0f, 0f, w, h, 0xC00A0814.toInt())
+        g.text("Paused", w / 2, h * .2f, BONE, 3f, .5f)
+        var y = toggles(g, h * .2f + 44) + 8
+        if (button(g, "Resume", left, y, col, 34f, main = true)) { paused = false; opened = t }
+        y += 42
+        if (button(g, "End run and keep ${wo.gold} gold", left, y, col)) endRun()
+    }
+
+    private fun levelUp(g: Gfx, wo: World) {
+        g.rect(0f, 0f, w, h, 0xB00A0814.toInt())
+        val inn = min(1f, (t - opened) * 5)
+        val y0 = max(top + 58, h / 2 - 135)
+        g.text("Level ${wo.level}!", w / 2, y0, GOLD, 3f, .5f)
+        g.text(if (banishing) "Tap a card to remove it from this run" else "Choose one", w / 2, y0 + 33, if (banishing) BLOOD else DIM, align = .5f)
+        for (i in wo.choices.indices) {
+            val c = wo.choices[i]
+            val y = y0 + 48 + i * 64 + (1 - inn) * (30 + i * 20)
+            if (press(g, left, y, col, 59f, if (banishing) BLOOD else if (c.hint != null) EMBER else EDGE)) {
+                if (banishing) { banishing = false; if (c.weapon != null || c.passive != null) wo.banish(i) } else { wo.choose(i); opened = t }
+                return
+            }
+            card(g, c, y)
+        }
+        val half = (col - 6) / 2
+        val y = y0 + 246
+        if (button(g, "Reroll (${wo.rerolls})", left, y, half, on = wo.rerolls > 0)) { wo.reroll(); opened = t; banishing = false }
+        if (button(g, if (banishing) "Cancel" else "Banish (${wo.banishes})", left + half + 6, y, half, on = banishing || wo.banishes > 0)) banishing = !banishing
+    }
+
+    private fun card(g: Gfx, c: Choice, y: Float) {
+        panel(g, left + 6, y + 14, 30f, 30f, BG)
+        g.spr(c.icon, left + 21, y + 29, if (c.icon.w > 12) 1.5f else 2f)
+        g.text(c.title, left + 42, y + 7, BONE)
+        if (c.weapon != null || c.passive != null)
+            g.text(if (c.nextLevel == 1) "New" else "Lv ${c.nextLevel}", left + col - 6, y + 7, if (c.nextLevel == 1) CYAN else GOLD, align = 1f)
+        val ny = wrap(g, c.desc, left + 42, y + 20, col - 48, DIM)
+        c.hint?.let { g.text(it, left + 42, min(ny + 2, y + 45), EMBER) }
+    }
+
+    private fun chest(g: Gfx, wo: World) {
+        g.rect(0f, 0f, w, h, 0xC00A0814.toInt())
+        val a = t - opened
+        val cy = h * .27f
+        g.spr(Spr.GLOW, w / 2, cy, 2f + min(a, 1f) * 2.5f, color = 0x90FFD75E.toInt(), rot = a)
+        g.spr(Spr.CHEST, w / 2 + if (a < .7f) sin(a * 60) * 2 else 0f, cy, 3f)
+        if (a < .7f) return
+        g.text("Treasure!", w / 2, cy + 34, GOLD, 2f, .5f)
+        for (i in wo.chestLoot.indices) if (a > .7f + i * .3f) {
+            val y = cy + 62 + i * 64
+            panel(g, left, y, col, 59f, edge = GOLD); card(g, wo.chestLoot[i], y)
+        }
+        if (a > .8f + wo.chestLoot.size * .3f && button(g, "Take it", left, cy + 70 + max(1, wo.chestLoot.size) * 64, col, 34f, main = true)) { wo.closeChest(); opened = t }
+    }
+
+    private fun result(g: Gfx) {
+        val wo = world!!
+        backdrop(g)
+        val won = wo.phase == Phase.WON
+        g.text(if (won) "Victory!" else "Run over", w / 2, top + 6, if (won) GOLD else BONE, 3f, .5f)
+        val count = min(1f, (t - opened) / .8f)
+        var y = top + 38
+        g.text(clock((wo.time * count).toInt()) + if (newBest) "  New best!" else "", w / 2, y, if (newBest) EMBER else CYAN, 2f, .5f)
+        y += 25
+        g.text("Level ${wo.level}    ${(wo.kills * count).toInt()} foes", w / 2, y, BONE, align = .5f)
+        y += 14
+        val earned = "+${((wo.gold + newGoals.sumOf { it.gold }) * count).toInt()} gold"
+        g.text(earned, w / 2, y, GOLD, 2f, .5f)
+        y += 26
+        val best = wo.damageBy.max().coerceAtLeast(1f)
+        for (i in wo.damageBy.indices) if (wo.weaponLevel[i] > 0) {
+            val we = Weapon.entries[i]
+            g.spr(we.icon, left + 8, y + 6, .75f)
+            g.text(if (wo.evolved[i]) we.evoTitle else we.title, left + 18, y + 1, BONE)
+            g.rect(left + 104, y + 3, (col - 104) * wo.damageBy[i] / best * count, 5f, EMBER)
+            y += 14
+        }
+        y += 6
+        for (q in newGoals.take(3)) { g.text("Goal done: ${q.title}", w / 2, y, GREEN, align = .5f); y += 12 }
+
+        // What the next run is for
+        y = max(y + 4, h - 176)
+        val goal = Goal.entries.filter { !save.claimed(it) }.maxByOrNull { it.value(save).toFloat() / it.target }
+        if (goal != null) {
+            g.text("Next goal  ${min(goal.value(save), goal.target)}/${goal.target}", left, y, DIM)
+            goalRow(g, goal, y + 12, 24f)
+        }
+        val perk = Perk.entries.filter { save.rank(it) < it.max }.minByOrNull { save.price(it) }
+        if (perk != null) {
+            val need = save.price(perk) - save.gold
+            g.text(if (need <= 0) "You can afford an upgrade" else "$need gold until ${perk.title} (${perk.desc})", w / 2, y + 42, if (need <= 0) EMBER else DIM, align = .5f)
+        }
+        val half = (col - 6) / 2
+        if (button(g, "Play again", left, h - 108, col, 38f, main = true)) return startRun()
+        if (button(g, "Upgrades", left, h - 64, half)) return go(Screen.UPGRADES)
+        if (button(g, "Menu", left + half + 6, h - 64, half)) go(Screen.MENU)
+    }
+}
