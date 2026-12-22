@@ -2,15 +2,16 @@
 
 ![Duskbrood](store/feature-1024x500.png)
 
-A pixel-art swarm survival game for Android, built on its own engine. You only steer. Your weapons fire by themselves while the brood closes in, and you try to last until dawn.
+A pixel-art swarm survival game for Android, built on its own engine. You steer and choose when to use your hero's skill. Your weapons fire by themselves while the brood closes in, and you try to last until dawn.
 
 Kotlin and OpenGL ES 2.0. No game engine, no third-party libraries, no ads, no purchases, no internet access.
 
 ## The game
 
 - 10-minute runs with three bosses. Each level-up offers three cards.
-- 8 weapons. Each one evolves if you max it, hold its partner item and open a chest.
-- 8 passive items, 4 heroes, 3 stages, 10 permanent upgrades and 17 goals.
+- 12 weapons. Each one evolves if you max it, hold its partner item and open a chest.
+- 8 heroes, each with a starting weapon and a skill you tap to use.
+- 8 passive items, 3 stages, 10 permanent upgrades and 18 goals.
 - Gold is kept whether you win, lose or quit.
 - Sound, music, vibration and screen shake can each be switched off.
 

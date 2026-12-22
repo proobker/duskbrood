@@ -24,7 +24,7 @@ fun play(seed: Long, hero: Hero, stage: Stage, perks: IntArray, still: Boolean =
                 w.choose(if (good.isNotEmpty()) good[r.nextInt(good.size)] else r.nextInt(w.choices.size))
             }
             Phase.CHEST -> w.closeChest()
-            else -> { if (!still && steps % 6 == 0) steer(w); w.update(1f / 60f); steps++; if (steps == 18000) gold5 = w.gold; peak = maxOf(peak, w.foeCount) }
+            else -> { if (!still && steps % 6 == 0) steer(w); if (!still && w.foeCount > 25) w.useSkill(); w.update(1f / 60f); steps++; if (steps == 18000) gold5 = w.gold; peak = maxOf(peak, w.foeCount) }
         }
     }
     return Result(steps / 60f, w.phase == Phase.WON, w.level, w.gold, w.kills, w.evolutions, first, gold5, peak)
@@ -60,7 +60,7 @@ fun median(a: List<Float>) = a.sorted()[a.size / 2]
 
 class BotTest {
     private fun many(name: String, n: Int, hero: Hero?, stage: Stage, perks: IntArray, still: Boolean = false): List<Result> {
-        val rs = IntStream.range(0, n).parallel().mapToObj { play(1000L + it, hero ?: Hero.entries[it % 4], stage, perks, still) }.toList()
+        val rs = IntStream.range(0, n).parallel().mapToObj { play(1000L + it, hero ?: Hero.entries[it % Hero.entries.size], stage, perks, still) }.toList()
         val t = rs.map { it.time }.sorted()
         println("%-26s t10/50/90 %.0f/%.0f/%.0f win %d%% lvl %.0f gold %.0f gold@5m %.0f kills %.0f evo %.1f firstLvl %.1f peak %d".format(name, t[n / 10], t[n / 2], t[n * 9 / 10],
             rs.count { it.won } * 100 / n, median(rs.map { it.level.toFloat() }), median(rs.map { it.gold.toFloat() }),
@@ -71,17 +71,18 @@ class BotTest {
     @Test fun balanceStaysInBand() {
         val fresh = many("WOODS warden zero", 24, Hero.WARDEN, Stage.WOODS, noPerks())
         val full = many("WOODS warden max", 24, Hero.WARDEN, Stage.WOODS, maxPerks())
-        val still = many("WOODS warden still", 24, Hero.WARDEN, Stage.WOODS, noPerks(), true)
+        val still = many("WOODS warden still", 96, Hero.WARDEN, Stage.WOODS, noPerks(), true)
         assertTrue(median(fresh.map { it.time }) in 200f..440f)
         assertTrue(full.count { it.won } >= 10)
-        assertTrue(median(still.map { it.time }) in 50f..115f)
+        assertTrue(median(still.map { it.time }) in 50f..140f)     // Frost and Souls defend an idle hero, but not for long
         assertTrue(median(fresh.map { it.firstLevel }) < 12f)
     }
 
-    /** DUSK_REPORT=1 ./gradlew :sim:test --rerun --tests '*BotTest.report' prints the full balance table. */
+    /** DUSK_REPORT=all (or STAR,WITCH) ./gradlew :sim:test --rerun -i --tests '*BotTest.report' prints the balance table. */
     @Test fun report() {
-        if (System.getenv("DUSK_REPORT") == null) return
-        for (h in Hero.entries) { many("WOODS $h zero", 32, h, Stage.WOODS, noPerks()); many("WOODS $h max", 32, h, Stage.WOODS, maxPerks()); many("WOODS $h still", 16, h, Stage.WOODS, noPerks(), true) }
+        val which = System.getenv("DUSK_REPORT") ?: return
+        for (h in Hero.entries) if (which == "all" || h.name in which.split(',')) { many("WOODS $h zero", 32, h, Stage.WOODS, noPerks()); many("WOODS $h max", 32, h, Stage.WOODS, maxPerks()); many("WOODS $h still", 16, h, Stage.WOODS, noPerks(), true) }
+        if (which != "all") return
         many("CRYPT zero", 32, null, Stage.CRYPT, noPerks()); many("CRYPT max", 32, null, Stage.CRYPT, maxPerks())
         many("ASH zero", 32, null, Stage.ASH, noPerks()); many("ASH max", 32, null, Stage.ASH, maxPerks())
     }

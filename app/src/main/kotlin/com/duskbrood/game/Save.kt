@@ -20,7 +20,8 @@ enum class Goal(val title: String, val gold: Int, val target: Int, val value: (S
     WIN_WOODS("Cleanse the Hollow Woods", 300, 1, { it.wins(Stage.WOODS) }),
     WIN_CRYPT("Cleanse the Drowned Crypt", 500, 1, { it.wins(Stage.CRYPT) }),
     WIN_ASH("Claim the Ashen Throne", 1000, 1, { it.wins(Stage.ASH) }),
-    HEROES_4("Own every hero", 400, 4, { s -> Hero.entries.count { s.owns(it) } }),
+    HEROES_4("Own 4 heroes", 400, 4, { s -> Hero.entries.count { s.owns(it) } }),
+    HEROES_8("Own every hero", 1000, 8, { s -> Hero.entries.count { s.owns(it) } }),
     SLAYER_3("Defeat 50,000 foes in total", 1000, 50000, { it.totalKills }),
 }
 

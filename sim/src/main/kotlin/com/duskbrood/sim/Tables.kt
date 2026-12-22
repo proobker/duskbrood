@@ -49,6 +49,18 @@ internal val STATS = arrayOf(
     // MOON
     WeaponStats("disc", f(13f, 13f, 19f, 19f, 27f, 27f, 36f), n(1, 2, 2, 3, 3, 4, 4),
         f(1f, 1f, 1f, 1f, 1.25f, 1.25f, 1.3f), f(1.7f, 1.7f, 1.7f, 1.7f, 1.7f, 1.4f, 1.2f)),
+    // FROST
+    WeaponStats("", f(12f, 18f, 18f, 26f, 26f, 36f, 48f), n(1, 1, 1, 1, 1, 1, 1),
+        f(1.1f, 1.1f, 1.3f, 1.3f, 1.5f, 1.5f, 1.9f), f(1.9f, 1.9f, 1.9f, 1.7f, 1.7f, 1.5f, 1.3f)),
+    // SOULS
+    WeaponStats("spirit", f(14f, 14f, 21f, 21f, 30f, 30f, 38f), n(2, 3, 3, 4, 4, 5, 6),
+        f(1f, 1f, 1f, 1f, 1.2f, 1.2f, 1.4f), f(1.3f, 1.3f, 1.3f, 1.3f, 1.3f, 1.1f, .9f), n(0, 0, 0, 0, 1, 1, 4)),
+    // STAR
+    WeaponStats("meteor", f(28f, 28f, 38f, 38f, 54f, 54f, 75f), n(1, 2, 2, 3, 3, 4, 6),
+        f(1.2f, 1.2f, 1.2f, 1.3f, 1.3f, 1.4f, 1.5f), f(1.4f, 1.4f, 1.4f, 1.4f, 1.4f, 1.4f, 1.3f)),
+    // TOTEM
+    WeaponStats("totem", f(11f, 16f, 16f, 23f, 23f, 32f, 38f), n(1, 1, 2, 2, 2, 2, 3),
+        f(1f, 1f, 1f, 1.2f, 1.2f, 1.2f, 1.4f), f(4.5f, 4.5f, 4.5f, 4.5f, 3.8f, 3.8f, 3.4f), n(0, 0, 0, 0, 1, 1, ENDLESS)),
 )
 
 internal class FoeStats(val hp: Float, val speed: Float, val dmg: Float, val r: Float, val xp: Int, /** how far hits push it */ val push: Float)

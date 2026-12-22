@@ -181,6 +181,54 @@ hero("HERO_WITCH", WITCH, "DE")
 hero("HERO_STORM", STORM, "vw")
 
 
+def drawn(name, boot, body):
+    """A hero built from shapes; body(c, y) draws everything above the boots, y shifted by the walk bob."""
+    @art(name)
+    def draw(c, f):
+        for x, y in [[(5, 18), (9, 18)], [(3, 17), (10, 18)], [(5, 18), (9, 18)], [(6, 18), (8, 17)]][f]:
+            c.rect(x, y - 2, x + 1, y, boot[0]); c.rect(x, y, x + 2, y, boot[1])
+        body(c, 1 - f % 2)
+
+
+def frostborn(c, y):
+    c.poly([(5, y + 8), (10, y + 8), (12, y + 15), (2, y + 15)], "vwx"); c.line([(7, y + 10), (7, y + 15)], "y")
+    c.poly([(3, y + 3), (5, y + 1), (9, y + 1), (11, y + 3), (10, y + 8), (4, y + 9), (2, y + 12)], "xyp")
+    c.rect(7, y + 4, 11, y + 7, "o"); c.px("v", (8, y + 5), (10, y + 5)); c.px("n", (9, y + 7))
+    c.px("x", (4, y), (7, y - 0), (10, y)); c.px("w", (5, y + 1), (7, y + 1), (9, y + 1))
+    c.rect(3, y + 8, 11, y + 9, "nop")
+    c.line([(14, y + 5), (14, y + 16)], "v"); c.poly([(14, y + 0), (15, y + 2), (14, y + 4), (13, y + 2)], "y"); c.px("o", (13, y + 11), (12, y + 11))
+
+
+def gravecaller(c, y):
+    c.poly([(5, y + 8), (10, y + 8), (12, y + 15), (2, y + 15)], "ABB"); c.line([(8, y + 9), (8, y + 15)], "C")
+    c.poly([(3, y + 9), (3, y + 4), (6, y + 0), (9, y + 0), (12, y + 4), (12, y + 9)], "ABC")
+    c.rect(6, y + 4, 11, y + 8, "p"); c.rect(7, y + 5, 7, y + 6, "k"); c.rect(10, y + 5, 10, y + 6, "k"); c.px("k", (7, y + 8), (9, y + 8), (11, y + 8)); c.px("h", (7, y + 5), (10, y + 5))
+    c.line([(11, y + 11), (13, y + 11)], "o"); c.ell(12, y + 7, 15, y + 10, "ghi"); c.px("p", (13, y + 8)); c.px("h", (14, y + 5))
+
+
+def stargazer(c, y):
+    c.poly([(5, y + 8), (10, y + 8), (13, y + 15), (3, y + 15)], "122"); c.px("e", (5, y + 12), (8, y + 14), (10, y + 11), (6, y + 10))
+    c.rect(6, y + 4, 11, y + 7, "o"); c.px("k", (8, y + 5), (10, y + 5))
+    c.poly([(6, y + 7), (11, y + 7), (10, y + 11), (8, y + 12)], "nop")
+    c.poly([(2, y + 4), (13, y + 4), (9, y + 2), (6, y - 1), (5, y + 2)], "234"); c.line([(3, y + 4), (12, y + 4)], "d"); c.px("e", (7, y + 2))
+    c.px("o", (12, y + 11)); c.px("e", (14, y + 7), (13, y + 8), (14, y + 8), (15, y + 8), (14, y + 9)); c.px("d", (14, y + 6), (12, y + 8), (14, y + 10)); c.px("p", (14, y + 8))
+
+
+def bonewright(c, y):
+    c.poly([(4, y + 8), (11, y + 8), (12, y + 15), (3, y + 15)], "DEF")
+    for k in (10, 12): c.line([(5, y + k), (10, y + k)], "p")
+    c.line([(8, y + 9), (8, y + 13)], "o"); c.rect(4, y + 14, 11, y + 14, "b")
+    c.ell(3, y + 1, 12, y + 8, "nop"); c.rect(7, y + 4, 8, y + 5, "k"); c.rect(10, y + 4, 11, y + 5, "k"); c.px("c", (8, y + 5), (11, y + 5)); c.px("m", (7, y + 7), (9, y + 7), (11, y + 7))
+    c.line([(3, y + 3), (1, y + 1), (1, y - 0)], "n"); c.line([(12, y + 3), (14, y + 1), (14, y + 0)], "n")
+    c.line([(13, y + 9), (13, y + 16)], "F"); c.rect(12, y + 7, 15, y + 9, "nop")
+
+
+drawn("HERO_FROST", "vw", frostborn)
+drawn("HERO_SOUL", "12", gravecaller)
+drawn("HERO_STAR", "DE", stargazer)
+drawn("HERO_BONE", "DE", bonewright)
+
+
 # ---------------------------------------------------------------- foes
 @art("E_BAT")
 def _(c, f):
@@ -575,6 +623,46 @@ def _(c, f):
     c.px("p", (5, 9), (6, 7), (7, 6), (9, 5)); c.px("s", (12, 13), (16, 13), (12, 14), (16, 14))
 
 
+@art("S_NOVA", False)
+def _(c, f):
+    r, th = polar(c)
+    edge = 46 - 3 * (np.abs(np.sin(th * 14)) > .6)
+    for lo, col, al in ((0, "w", 40), (26, "w", 90), (36, "x", 150), (42, "y", 235)):
+        c.a[(r < edge) & (r >= lo)] = (*PAL[col], al)
+    c.a[(r < 44) & (r > 12) & (np.abs(np.sin(th * 4)) < 1.1 / np.maximum(r, 1) * 4)] = (*PAL["y"], 170)
+
+
+@art("S_SOUL", False)
+def _(c, f):
+    c.poly([(0, 5 + f), (3, 3), (6, 2), (6, 9), (3, 9), (0, 8 - f), (2, 6)], "g", alpha=200); c.ell(3, 1, 11, 9, "ghi"); c.ell(5, 2, 11, 8, "ipp")
+    c.rect(6, 4, 7, 5, "k"); c.rect(9, 4, 10, 5, "k"); c.px("k", (8, 7))
+
+
+@art("S_METEOR", False)
+def _(c, f):
+    c.poly([(1, 15), (6, 8), (15, 0), (17, 2), (13, 12), (9, 20)], "b", alpha=220); c.poly([(3, 15), (8, 8), (15, 2), (11, 13), (8, 18)], "c"); c.poly([(5, 14), (12, 5), (9, 15)], "d")
+    c.ell(0, 11, 10, 21, "abc"); c.ell(2, 14, 7, 19, "de" + "e"); c.px("p", (3, 16), (4, 15))
+
+
+@art("S_BLAST", False)
+def _(c, f):
+    r, th = polar(c)
+    for R, col, al in ((23, "b", 170), (20, "c", 220), (15, "d", 245), (10, "e", 255), (5, "p", 255)):
+        c.a[r < R - 2.5 * (np.sin(th * 9 + R) > .2)] = (*PAL[col], al)
+
+
+@art("S_TOTEM")
+def _(c, f):
+    c.rect(5, 9, 8, 20, "DEF"); c.rect(3, 19, 10, 20, "mno"); c.line([(3, 12), (10, 12)], "o"); c.px("p", (3, 11), (10, 13), (3, 13), (10, 11))
+    c.ell(2, 2, 11, 9, "nop"); c.rect(4, 5, 5, 6, "k"); c.rect(8, 5, 9, 6, "k"); c.px("c", (4, 6), (9, 6)); c.px("m", (5, 9), (7, 9), (9, 9))
+    c.px("n", (1, 1), (2, 2), (12, 1), (11, 2)); c.rect(5, 15, 8, 16, "b")
+
+
+@art("S_BONE", False)
+def _(c, f):
+    c.rect(2, 2, 9, 3, "p"); c.line([(2, 3), (9, 3)], "o"); c.rect(0, 1, 2, 2, "p"); c.rect(0, 3, 2, 4, "o"); c.rect(9, 1, 11, 2, "p"); c.rect(9, 3, 11, 4, "o")
+
+
 @art("S_ENEMY", False)
 def _(c, f):
     c.ell(0, 0, 7, 7, "r"); c.ell(1, 1, 6, 6, "s"); c.ell(2, 2, 5, 5, "u"); c.rect(3, 3, 4, 4, "p")
@@ -695,6 +783,32 @@ def _(c, f):
 def _(c, f):
     m = c.mask(lambda d: d.ellipse((1, 1, 14, 14), 1)) & ~c.mask(lambda d: d.ellipse((5, 1, 14, 10), 1))
     c.fill(m, "wxy"); c.px("w", (4, 9), (7, 12)); c.px("y", (10, 5), (9, 6), (11, 6), (10, 7), (10, 6))
+
+
+@art("W_FROST")
+def _(c, f):
+    for a in range(6):
+        t = a * math.pi / 3 + math.pi / 6; p = lambda r, d=0: (7.5 + r * math.cos(t + d), 7.5 + r * math.sin(t + d))
+        c.line([(7.5, 7.5), p(6.4)], "x"); c.line([p(3.4), p(5.6, .42)], "w"); c.line([p(3.4), p(5.6, -.42)], "w")
+    c.rect(6, 6, 9, 9, "y"); c.rect(7, 7, 8, 8, "p")
+
+
+@art("W_SOULS")
+def _(c, f):
+    c.poly([(1, 14), (2, 8), (6, 11), (9, 12), (5, 13)], "g"); c.ell(3, 1, 13, 11, "ghi"); c.ell(5, 2, 13, 10, "ipp")
+    c.rect(6, 5, 7, 7, "k"); c.rect(10, 5, 11, 7, "k"); c.px("k", (8, 9), (9, 9))
+
+
+@art("W_STAR")
+def _(c, f):
+    c.poly([(3, 9), (13, 1), (14, 2), (8, 13)], "b"); c.poly([(5, 9), (13, 2), (8, 11)], "d")
+    c.ell(1, 6, 9, 14, "abc"); c.ell(3, 8, 7, 12, "dee"); c.px("p", (4, 9), (13, 9), (3, 3)); c.px("e", (12, 12), (6, 2))
+
+
+@art("W_TOTEM")
+def _(c, f):
+    c.rect(6, 9, 9, 14, "DEF"); c.line([(3, 11), (12, 11)], "o"); c.px("p", (3, 10), (12, 12))
+    c.ell(3, 2, 12, 9, "nop"); c.rect(5, 5, 6, 6, "k"); c.rect(9, 5, 10, 6, "k"); c.px("c", (5, 6), (10, 6)); c.px("n", (2, 1), (13, 1), (3, 2), (12, 2)); c.px("m", (6, 9), (8, 9), (10, 9))
 
 
 @art("P_FANG")

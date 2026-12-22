@@ -51,6 +51,7 @@ class Game(
     private var lastPhase = Phase.PLAYING
     private var endTimer = 0f
     private var banishing = false
+    private var viewing = save.hero  // the hero shown on the Heroes screen
     private var bannerText = ""
     private var bannerUntil = 0f
     private var hurtFlash = 0f
@@ -101,7 +102,7 @@ class Game(
     fun touch(kind: Int, id: Int, x: Float, y: Float) {
         val ux = x / scale; val uy = y / scale
         when (kind) {
-            0 -> if (finger == -1) {
+            0 -> if (onSkill(ux, uy)) world!!.useSkill() else if (finger == -1) {
                 finger = id; downX = ux; downY = uy; curX = ux; curY = uy; stickX = ux; stickY = uy; downAt = t; dragged = false
             }
             1 -> if (id == finger) {
@@ -119,7 +120,14 @@ class Game(
         }
     }
 
+    private val skillX get() = w - 26
+    private val skillY get() = h - 66
+
+    /** Any finger may press the skill, also while another one steers. */
+    private fun onSkill(x: Float, y: Float) = screen == Screen.PLAY && !paused && world?.phase == Phase.PLAYING && hypot(x - skillX, y - skillY) < 24f
+
     private fun go(s: Screen) {
+        viewing = save.hero
         if (screen == Screen.PLAY || (screen == Screen.RESULT && s != Screen.RESULT)) audio.music(R.raw.music_menu)
         screen = s; opened = t; world = if (s == Screen.RESULT) world else null
     }
@@ -237,7 +245,7 @@ class Game(
         }
     }
 
-    private fun ground(s: Spr) = s == Spr.S_HALO || s == Spr.S_SUN || s == Spr.S_PUDDLE || s == Spr.S_PLAGUE
+    private fun ground(s: Spr) = s == Spr.S_HALO || s == Spr.S_SUN || s == Spr.S_PUDDLE || s == Spr.S_PLAGUE || s == Spr.S_NOVA
 
     private fun shots(g: Gfx, wo: World, ground: Boolean) {
         val f = (t * 10).toInt()
@@ -282,7 +290,7 @@ class Game(
             val z = if (wo.foeElite[i]) 1.4f else 1f
             g.spr(Spr.SHADOW, x, y + s.h * z / 2, s.w * z / 16f)
             g.spr(s, x, y, if (wo.px < x) -z else z, z, (t * 5 + i * .37f).toInt(), 0f,
-                if (wo.foeElite[i]) 0xFFFFD890.toInt() else -1, if (wo.foeFlash[i] > 0) .55f else 0f)
+                if (wo.foeFreeze[i] > 0) 0xFF70B8FF.toInt() else if (wo.foeElite[i]) 0xFFFFD890.toInt() else -1, if (wo.foeFlash[i] > 0) .55f else 0f)
         }
         if (wo.phase != Phase.DEAD) {
             val s = wo.hero.spr
@@ -330,7 +338,17 @@ class Game(
             g.text("Drag anywhere to move", w / 2, h * .68f, BONE, align = .5f)
             g.text("Your attacks are automatic", w / 2, h * .68f + 13, DIM, align = .5f)
         }
+        if (save.runs == 0 && wo.time in 7f..16f && wo.skillT <= 0f && wo.phase == Phase.PLAYING)
+            g.text("Tap for ${wo.hero.skill}", w - 48, skillY - 4, BONE, align = 1f)
         if (paused || wo.phase != Phase.PLAYING) return
+        val ready = wo.skillT <= 0f
+        if (ready) g.spr(Spr.GLOW, skillX, skillY, 1f + sin(t * 4) * .06f, color = 0xA0FFB040.toInt())
+        panel(g, skillX - 16, skillY - 16, 32f, 32f, edge = if (ready) GOLD else EDGE)
+        g.spr(wo.hero.weapon.icon, skillX, skillY, 1.5f, color = if (ready) -1 else 0xFF5A5278.toInt())
+        if (!ready) {
+            g.rect(skillX - 15, skillY + 13, 30 * (1 - wo.skillT / wo.hero.skillCd), 2f, EMBER)
+            g.text("${wo.skillT.toInt() + 1}", skillX, skillY - 4, BONE, align = .5f)
+        }
         if (finger != -1) {
             g.spr(Spr.GLOW, stickX, stickY, .9f, color = 0x30FFFFFF)
             g.spr(Spr.GLOW, curX, curY, .4f, color = 0x70FFFFFF)
@@ -431,20 +449,30 @@ class Game(
 
     private fun heroes(g: Gfx) {
         backdrop(g); header(g, "Heroes")
-        var y = top + 54
-        for (he in Hero.entries) {
-            val own = save.owns(he)
-            if (press(g, left, y, col, 60f, if (save.hero == he) EMBER else EDGE)) {
-                if (own) save.hero = he
-                else if (save.buy(he)) { save.hero = he; save.payGoals(); audio.play(Sfx.EVOLVE) }
-            }
-            g.spr(he.spr, left + 24, y + 29, 2f, frame = if (save.hero == he) (t * 6).toInt() else 0, color = if (own) -1 else 0xFF3A3358.toInt())
-            g.text(he.title, left + 48, y + 7, BONE)
-            wrap(g, he.desc, left + 48, y + 20, col - 54, DIM)
-            g.spr(he.weapon.icon, left + 54, y + 49, .75f); g.text(he.weapon.title, left + 63, y + 45, CYAN)
-            if (!own) price(g, he.cost, left + col - 6, y + 7)
-            else if (save.hero == he) g.text("Chosen", left + col - 6, y + 7, EMBER, align = 1f)
-            y += 65
+        val cw = (col - 12) / 4
+        val y0 = top + 50
+        for ((i, he) in Hero.entries.withIndex()) {
+            val x = left + i % 4 * (cw + 4); val y = y0 + i / 4 * 56
+            if (press(g, x, y, cw, 52f, if (viewing == he) EMBER else EDGE)) viewing = he
+            g.spr(he.spr, x + cw / 2, y + 24, 2f, frame = if (viewing == he) (t * 6).toInt() else 0, color = if (save.owns(he)) -1 else 0xFF5A5080.toInt())
+            if (save.hero == he) g.rect(x + 4, y + 47, cw - 8, 2f, GREEN)
+        }
+        val he = viewing
+        val y = y0 + 114
+        panel(g, left, y, col, 114f)
+        g.text(he.title, left + 8, y + 7, BONE)
+        if (!save.owns(he)) price(g, he.cost, left + col - 8, y + 7)
+        g.text(he.desc, left + 8, y + 19, DIM)
+        g.spr(he.weapon.icon, left + 16, y + 43)
+        g.text(he.weapon.title, left + 30, y + 34, CYAN); g.text(he.weapon.desc, left + 30, y + 46, DIM)
+        g.text("Skill: ${he.skill}", left + 8, y + 64, EMBER); g.text("${he.skillCd.toInt()}s", left + col - 8, y + 64, DIM, align = 1f)
+        wrap(g, he.skillDesc, left + 8, y + 77, col - 16, DIM)
+        val by = y + 120
+        when {
+            save.hero == he -> button(g, "Chosen", left, by, col, 30f, on = false)
+            save.owns(he) -> if (button(g, "Choose", left, by, col, 30f, main = true)) save.hero = he
+            save.gold < he.cost -> button(g, "${he.cost - save.gold} more gold needed", left, by, col, 30f, on = false)
+            button(g, "Unlock", left, by, col, 30f, main = true) -> if (save.buy(he)) { save.hero = he; save.payGoals(); audio.play(Sfx.EVOLVE) }
         }
         backButton(g)
     }

@@ -52,6 +52,27 @@ class WorldTest {
         repeat(60) { assertTrue(w.choices.none { it.title == gone }); w.choose(0); w.hp = w.maxHp; if (w.phase == Phase.PLAYING) w.levelUp() }
     }
 
+    @Test fun everySkillWorksOnceThenRecharges() {
+        for (he in Hero.entries) {
+            val w = world(hero = he); w.hp = 50f; w.maxHp = 1e6f; w.xpNeed = 1e9f
+            repeat(12) { w.spawnForTest(Foe.BRUTE, w.px + 40f - it % 2 * 80f, w.py + it * 6f - 36f) }
+            w.weaponLevel.fill(0)                       // only the skill may deal damage
+            w.useSkill(); w.update(DT)
+            assertEquals(he.skillCd, w.skillT, .001f)
+            repeat(180) { w.hp = 1e5f; w.update(DT) }
+            assertTrue("$he skill deals damage", w.damageBy.sum() > 0f)
+            val left = w.skillT; w.useSkill(); w.update(DT); assertTrue("no recast while recharging", w.skillT < left)
+        }
+    }
+
+    @Test fun deepFreezeStopsFoes() {
+        val w = world(hero = Hero.FROST); w.weaponLevel.fill(0)
+        w.spawnForTest(Foe.KNIGHT, w.px + 80f, w.py); val i = w.foeCount - 1
+        w.useSkill(); w.update(DT); val x = w.foeX[i]
+        repeat(30) { w.update(DT) }
+        assertEquals(Foe.KNIGHT, w.foeType[i]); assertEquals(x, w.foeX[i], 3f)
+    }
+
     @Test fun reviveOnce() {
         val p = noPerks(); p[Perk.REVIVE.ordinal] = 1
         val w = world(perks = p)

@@ -52,6 +52,7 @@ class World(val hero: Hero, val stage: Stage, val perks: IntArray, seed: Long, v
     val evolved = BooleanArray(Weapon.entries.size)
     val damageBy = FloatArray(Weapon.entries.size)       // for the results screen
     val passiveLevel = IntArray(Passive.entries.size)
+    var skillT = 0f                     // seconds until the hero's skill is ready
     val choices = ArrayList<Choice>()                    // valid in LEVEL_UP
     val chestLoot = ArrayList<Choice>()                  // valid in CHEST, already applied
 
@@ -62,6 +63,7 @@ class World(val hero: Hero, val stage: Stage, val perks: IntArray, seed: Long, v
     val foeHp = FloatArray(MAX_FOES); val foeMaxHp = FloatArray(MAX_FOES)
     val foeFlash = FloatArray(MAX_FOES)                  // seconds of white flash left
     val foeElite = BooleanArray(MAX_FOES)                // drawn 1.4x with a gold tint, drops a chest
+    val foeFreeze = FloatArray(MAX_FOES)                 // seconds of being frozen left, drawn ice blue
 
     // shots, puddles, auras, slashes: everything drawn from a weapon or a foe projectile
     var shotCount = 0
@@ -110,6 +112,7 @@ class World(val hero: Hero, val stage: Stage, val perks: IntArray, seed: Long, v
     private val foeState = IntArray(MAX_FOES); private val foeId = IntArray(MAX_FOES)
     private val foeSlow = FloatArray(MAX_FOES); private val foeBird = FloatArray(MAX_FOES)
     private var nextId = 1
+    private var casting = false
 
     // uniform grid around the player, rebuilt every step
     private val cellStart = IntArray(GRID * GRID + 1); private val cellFoe = IntArray(MAX_FOES); private val foeCell = IntArray(MAX_FOES)
@@ -146,19 +149,19 @@ class World(val hero: Hero, val stage: Stage, val perks: IntArray, seed: Long, v
     private fun lv(p: Passive) = passiveLevel[p.ordinal]
 
     private fun recalc() {
-        might = (1 + .12f * lv(Passive.MIGHT)) * (1 + .05f * perk(Perk.DAMAGE))
+        might = (1 + .12f * lv(Passive.MIGHT)) * (1 + .05f * perk(Perk.DAMAGE)) * (if (hero == Hero.STAR) 1.15f else 1f)
         haste = (1 + .08f * lv(Passive.HASTE)) * (1 + .04f * perk(Perk.COOLDOWN)) * (if (hero == Hero.STORM) 1.15f else 1f)
         area = (1 + .12f * lv(Passive.AREA)) * (if (hero == Hero.WITCH) 1.2f else 1f)
         velocity = 1 + .15f * lv(Passive.VELOCITY)
         speed = 62f * (1 + .09f * lv(Passive.SWIFT)) * (1 + .04f * perk(Perk.SPEED)) * (if (hero == Hero.REAPER) .92f else 1f)
         pickup = 36f * (1 + .35f * lv(Passive.PULL)) * (1 + .2f * perk(Perk.MAGNET))
-        crit = .05f + .05f * lv(Passive.LUCK)
-        goldMul = (1 + .2f * lv(Passive.LUCK)) * (1 + .1f * perk(Perk.GREED)) *
+        crit = .05f + .05f * lv(Passive.LUCK) + (if (hero == Hero.SOUL) .1f else 0f)
+        goldMul = (1 + .2f * lv(Passive.LUCK)) * (1 + .1f * perk(Perk.GREED)) * (if (hero == Hero.BONE) 1.3f else 1f) *
             when (stage) { Stage.WOODS -> 1f; Stage.CRYPT -> 1.25f; Stage.ASH -> 1.6f }
         xpMul = (1 + .05f * perk(Perk.GROWTH)) * (if (hero == Hero.WARDEN) 1.1f else 1f)
         regen = .3f * lv(Passive.VIGOR)
         val m = 100f * (1 + .2f * lv(Passive.VIGOR)) * (1 + .1f * perk(Perk.HEALTH)) *
-            when (hero) { Hero.REAPER -> 1.3f; Hero.STORM -> .8f; else -> 1f }
+            when (hero) { Hero.REAPER -> 1.3f; Hero.STORM -> .8f; Hero.STAR -> .85f; else -> 1f }
         hp += max(0f, m - maxHp); maxHp = m
     }
 
@@ -167,7 +170,7 @@ class World(val hero: Hero, val stage: Stage, val perks: IntArray, seed: Long, v
         if (phase != Phase.PLAYING) return
         clock += dt; time = min(clock, RUN_SECONDS)
         hitSfx -= dt; killSfx -= dt; gemSfx -= dt
-        invuln = max(0f, invuln - dt)
+        invuln = max(0f, invuln - dt); skillT = max(0f, skillT - dt)
         hp = min(maxHp, hp + regen * dt)
         val m2 = moveX * moveX + moveY * moveY
         moving = m2 > .0025f
@@ -181,6 +184,7 @@ class World(val hero: Hero, val stage: Stage, val perks: IntArray, seed: Long, v
         moveFoes(dt)
         buildGrid()
         separate()
+        if (casting) cast()
         weapons(dt)
         moveShots(dt)
         sweep()
@@ -227,7 +231,7 @@ class World(val hero: Hero, val stage: Stage, val perks: IntArray, seed: Long, v
         if (!t.boss) h *= 1f + HP_LINEAR * m + HP_SQUARE * m * m
         if (elite) h *= 10f
         foeType[i] = t; foeX[i] = x; foeY[i] = y; foeHp[i] = h; foeMaxHp[i] = h; foeElite[i] = elite
-        foeFlash[i] = 0f; foeVx[i] = 0f; foeVy[i] = 0f; foeState[i] = 0; foeSlow[i] = 0f; foeBird[i] = 0f
+        foeFlash[i] = 0f; foeVx[i] = 0f; foeVy[i] = 0f; foeState[i] = 0; foeSlow[i] = 0f; foeBird[i] = 0f; foeFreeze[i] = 0f
         foeT[i] = 1f + rnd() * 2f; foeT2[i] = 3f; foeId[i] = nextId++
         if (t == Foe.SHADE) { foeT[i] = .8f; foeFlash[i] = .3f }
         return true
@@ -337,6 +341,7 @@ class World(val hero: Hero, val stage: Stage, val perks: IntArray, seed: Long, v
                 else -> {}
             }
             if (foeSlow[i] > 0f) { foeSlow[i] -= dt; v *= if (t.boss) .8f else .5f }
+            if (foeFreeze[i] > 0f) { foeFreeze[i] -= dt; if (t.boss) v *= .4f else { v = 0f; harmless = true } }
             foeX[i] += (dx * v + foeVx[i]) * dt; foeY[i] += (dy * v + foeVy[i]) * dt
             foeVx[i] *= drag; foeVy[i] *= drag
             if (!harmless && foeHp[i] > 0f && d < radius(i) + 5f) hurtPlayer(s.dmg * ramp * (if (foeElite[i]) 1.4f else 1f))
@@ -346,7 +351,7 @@ class World(val hero: Hero, val stage: Stage, val perks: IntArray, seed: Long, v
 
     private fun hurtPlayer(d: Float) {
         if (invuln > 0f || hp <= 0f) return
-        hp -= d; invuln = .5f
+        hp -= if (hero == Hero.FROST) d * .85f else d; invuln = .5f
         events.hurt(); events.sfx(Sfx.HURT); events.shake(.35f)
     }
 
@@ -446,7 +451,7 @@ class World(val hero: Hero, val stage: Stage, val perks: IntArray, seed: Long, v
         foeType[i] = foeType[l]; foeX[i] = foeX[l]; foeY[i] = foeY[l]; foeHp[i] = foeHp[l]; foeMaxHp[i] = foeMaxHp[l]
         foeFlash[i] = foeFlash[l]; foeElite[i] = foeElite[l]; foeVx[i] = foeVx[l]; foeVy[i] = foeVy[l]
         foeDx[i] = foeDx[l]; foeDy[i] = foeDy[l]; foeT[i] = foeT[l]; foeT2[i] = foeT2[l]
-        foeState[i] = foeState[l]; foeId[i] = foeId[l]; foeSlow[i] = foeSlow[l]; foeBird[i] = foeBird[l]
+        foeState[i] = foeState[l]; foeId[i] = foeId[l]; foeSlow[i] = foeSlow[l]; foeBird[i] = foeBird[l]; foeFreeze[i] = foeFreeze[l]
     }
 
     // ------------------------------------------------------------------ weapons
@@ -541,8 +546,73 @@ class World(val hero: Hero, val stage: Stage, val perks: IntArray, seed: Long, v
                     for (b in 0 until n) shoot(K_MOON, w, if (evo) Spr.S_ECLIPSE else Spr.S_MOON, a + (b - (n - 1) / 2f) * .5f, 210f * velocity, size, dmg, 4f, ENDLESS)
                     events.sfx(Sfx.SWING)
                 }
+                FROST -> if (ready) {
+                    nova(size)
+                    val n = collect(px, py, 48f * size)
+                    for (q in 0 until n) { val i = found[q]; push(i, w, dmg, px, py, 50f); if (evo) foeFreeze[i] = .9f else foeSlow[i] = 1.2f }
+                    events.sfx(Sfx.SWING)
+                }
+                SOULS -> if (ready) {
+                    val n = s.count[k]; val o = rnd() * TAU
+                    for (b in 0 until n) shoot(K_SOUL, w, Spr.S_SOUL, o + TAU * b / n, 130f * velocity, size, dmg, 2.6f, s.pierce[k])
+                    events.sfx(Sfx.SHOOT)
+                }
+                STAR -> if (ready) {
+                    if (nearest() < 0) wT[w] = .1f
+                    else for (b in 0 until s.count[k]) { val i = if (b == 0) nearest() else randomFoe(); if (i >= 0) meteor(foeX[i], foeY[i], size, dmg, b * .1f) }
+                }
+                TOTEM -> if (ready) for (b in 0 until s.count[k]) {
+                    val spread = if (b == 0) 0f else 70f
+                    totem(px + (rnd() - .5f) * spread, py + (rnd() - .5f) * spread, size, dmg, s.pierce[k])
+                }
             }
         }
+    }
+
+    /** Asks for the hero's skill; it goes off in the next update, once the foe grid is fresh. */
+    fun useSkill() { if (phase == Phase.PLAYING && skillT <= 0f) casting = true }
+
+    private fun cast() {
+        casting = false; skillT = hero.skillCd
+        val p = 1f + .1f * level
+        when (hero) {
+            Hero.WARDEN -> { nova(2f * area); val n = collect(px, py, 96f * area); for (q in 0 until n) push(found[q], BOLT, 30f * p, px, py, 260f) }
+            Hero.REAPER -> {
+                nova(1.6f * area); val n = collect(px, py, 77f * area)
+                for (q in 0 until n) push(found[q], SCYTHE, 30f * p, px, py, 120f)
+                hp = min(maxHp, hp + maxHp * .02f * min(n, 15))
+            }
+            Hero.WITCH -> for (b in 0 until 8) { val a = TAU * b / 8; add(K_FLASK, FLASK, Spr.S_FLASK, px, py, cos(a) * 120f, sin(a) * 120f, 1.2f * area, 5f * p, .5f, 0) }
+            Hero.STORM -> for (b in 0 until 14) { val i = randomFoe(); if (i >= 0) strike(i, 1.3f * area, 30f * p, false) }
+            Hero.FROST -> { nova(3.5f); for (i in 0 until foeCount) if (onScreen(i)) { push(i, FROST, 12f * p, px, py, 0f); foeFreeze[i] = 3.5f } }
+            Hero.SOUL -> for (b in 0 until 16) shoot(K_SOUL, SOULS, Spr.S_SOUL, TAU * b / 16, 130f * velocity, 1.2f * area, 18f * p, 3.5f, 1)
+            Hero.STAR -> for (b in 0 until 10) {
+                val i = randomFoe(); val x = if (i >= 0) foeX[i] else px + (rnd() - .5f) * 180f; val y = if (i >= 0) foeY[i] else py + (rnd() - .5f) * 300f
+                meteor(x, y, 1.5f * area, 40f * p, b * .08f)
+            }
+            Hero.BONE -> { invuln = 2f; for (b in 0 until 4) totem(px + (if (b < 2) -32f else 32f), py + (if (b % 2 == 0) -32f else 32f), 1.2f * area, 10f * p, 1) }
+        }
+        events.sfx(Sfx.BOMB); events.shake(.5f)
+    }
+
+    private fun nova(size: Float) { add(K_NOVA, FROST, Spr.S_NOVA, px, py, 0f, 0f, size, 0f, .35f, 0) }
+
+    /** Lands on the spot after a fall of .6s plus [delay]. */
+    private fun meteor(x: Float, y: Float, size: Float, dmg: Float, delay: Float) { add(K_METEOR, STAR, Spr.S_METEOR, x, y, 0f, 0f, size, dmg, .6f + delay, 0) }
+
+    private fun totem(x: Float, y: Float, size: Float, dmg: Float, pierce: Int) { add(K_TOTEM, TOTEM, Spr.S_TOTEM, x, y, 0f, 0f, size, dmg, 6f, pierce) }
+
+    /** The closest foe within [r] of shot [i] that it has not hit yet, or -1. */
+    private fun prey(i: Int, r: Float): Int {
+        val n = collect(pX[i], pY[i], r); var best = -1; var bd = Float.MAX_VALUE
+        for (q in 0 until n) {
+            val j = found[q]; val dx = foeX[j] - pX[i]; val dy = foeY[j] - pY[i]; val d = dx * dx + dy * dy
+            if (d >= bd) continue
+            var seen = false
+            for (k in 0 until min(pSeenN[i], SEEN)) if (pSeen[i * SEEN + k] == foeId[j]) { seen = true; break }
+            if (!seen) { bd = d; best = j }
+        }
+        return best
     }
 
     private fun push(i: Int, w: Int, dmg: Float, x: Float, y: Float, knock: Float, sure: Boolean = false) {
@@ -612,6 +682,35 @@ class World(val hero: Hero, val stage: Stage, val perks: IntArray, seed: Long, v
                     if (pSpr[i] == Spr.S_ECLIPSE && (pAge[i] * 4f).toInt() != ((pAge[i] - dt) * 4f).toInt()) pSeenN[i] = 0
                     strikeWith(i)
                 }
+                K_SOUL -> {
+                    val j = if (pAge[i] > .2f) prey(i, 110f) else -1
+                    if (j >= 0) {                      // turn towards the prey, keeping the speed
+                        val v = sqrt(pVx[i] * pVx[i] + pVy[i] * pVy[i]); val dx = foeX[j] - pX[i]; val dy = foeY[j] - pY[i]
+                        val d = sqrt(dx * dx + dy * dy) + .01f; val k = min(1f, 9f * dt)
+                        val nx = pVx[i] / v * (1 - k) + dx / d * k; val ny = pVy[i] / v * (1 - k) + dy / d * k; val l = sqrt(nx * nx + ny * ny) + .01f
+                        pVx[i] = nx / l * v; pVy[i] = ny / l * v
+                    }
+                    pX[i] += pVx[i] * dt; pY[i] += pVy[i] * dt; pFlip[i] = pVx[i] < 0f; pRot[i] = 0f
+                    if (strikeWith(i)) dead = true
+                }
+                K_METEOR -> if (dead) {                // burst, in place
+                    val n = collect(pX[i], pY[i], 24f * pScale[i])
+                    for (q in 0 until n) push(found[q], STAR, pDmg[i], pX[i], pY[i], 90f)
+                    dead = false; pKind[i] = K_FX; pSpr[i] = Spr.S_BLAST; pAge[i] = 0f; pLife[i] = .25f
+                    if (hitSfx <= 0f) { hitSfx = .07f; events.sfx(Sfx.HIT) }
+                }
+                K_TOTEM -> {
+                    pTick[i] -= dt
+                    if (pTick[i] <= 0f) {
+                        val j = prey(i, 115f)
+                        if (j < 0) pTick[i] = .1f else {
+                            pTick[i] = .6f / haste
+                            val a = atan2(foeY[j] - pY[i], foeX[j] - pX[i])
+                            if (add(K_LINE, TOTEM, Spr.S_BONE, pX[i], pY[i] - 4f, cos(a) * 190f * velocity, sin(a) * 190f * velocity, pScale[i], pDmg[i], 1f, pPierce[i])) pRot[pn - 1] = a
+                        }
+                    }
+                }
+                K_NOVA -> { pX[i] = px; pY[i] = py }
                 K_SLASH -> { pX[i] = px + pVx[i]; pY[i] = py }
                 K_FLASK -> {
                     pX[i] += pVx[i] * dt; pY[i] += pVy[i] * dt; pRot[i] += 10f * dt
@@ -682,9 +781,14 @@ class World(val hero: Hero, val stage: Stage, val perks: IntArray, seed: Long, v
 
     private fun emitShot(i: Int) {
         val left = pLife[i] - pAge[i]
-        val alpha = when (pKind[i]) { K_POOL -> min(.8f, left * 1.6f); K_SLASH, K_FX -> min(1f, left / pLife[i] * 1.6f); else -> 1f }
+        val alpha = when (pKind[i]) { K_POOL -> min(.8f, left * 1.6f); K_SLASH, K_FX, K_NOVA -> min(1f, left / pLife[i] * 1.6f); K_TOTEM -> min(1f, left * 2f); else -> 1f }
         val lob = if (pKind[i] == K_FLASK) sin(pAge[i] / pLife[i] * TAU / 2) * 24f else 0f
-        draw(pSpr[i], pX[i], pY[i] - lob, pRot[i], if (pKind[i] == K_FLASK) 1f else pScale[i], alpha.coerceIn(0f, 1f), pFlip[i])
+        if (pKind[i] == K_METEOR) {                    // waits off screen, then falls for .6s
+            if (left < .6f) draw(pSpr[i], pX[i] + left * 130f, pY[i] - left * 260f, 0f, pScale[i], 1f, false)
+            return
+        }
+        val scale = when (pKind[i]) { K_FLASK -> 1f; K_NOVA -> pScale[i] * (1f - .7f * left / pLife[i]); else -> pScale[i] }
+        draw(pSpr[i], pX[i], pY[i] - lob, pRot[i], scale, alpha.coerceIn(0f, 1f), pFlip[i])
     }
 
     private fun draw(s: Spr, x: Float, y: Float, rot: Float, scale: Float, alpha: Float, flip: Boolean) {
@@ -873,8 +977,10 @@ private const val ORBIT = 44f
 private const val GEMS_MERGE = 400
 private const val K_LINE = 0; private const val K_MOON = 1; private const val K_SLASH = 2; private const val K_FX = 3
 private const val K_FLASK = 4; private const val K_POOL = 5; private const val K_ENEMY = 6
+private const val K_SOUL = 7; private const val K_METEOR = 8; private const val K_TOTEM = 9; private const val K_NOVA = 10
 private const val BOLT = 0; private const val SCYTHE = 1; private const val HALO = 2; private const val RAVENS = 3
 private const val THORNS = 4; private const val STORM = 5; private const val FLASK = 6; private const val MOON = 7
+private const val FROST = 8; private const val SOULS = 9; private const val STAR = 10; private const val TOTEM = 11
 
 // balance knobs, tuned with BotTest
 private const val HP_LINEAR = .25f

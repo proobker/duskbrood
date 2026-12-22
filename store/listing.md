@@ -12,13 +12,13 @@ Steer, survive the swarm, evolve your weapons. Offline, no ads, no purchases.
 
 Night has fallen on the Hollow Woods, and the brood is awake.
 
-Duskbrood is a pixel-art survival game played with one thumb. You steer. Your hero attacks on their own. Monsters come from every side, and each one you defeat brings you closer to your next level and your next choice.
+Duskbrood is a pixel-art survival game played with one thumb. You steer, and your hero attacks on their own. When the crowd closes in, tap to use your hero's special skill. Monsters come from every side, and each one you defeat brings you closer to your next level and your next choice.
 
 A full run lasts 10 minutes. Pick up gems to level up, choose a weapon or a passive each time, and open chests to turn a mastered weapon into something much stronger. Win or lose, the gold you collect pays for permanent upgrades, so you can start your next run stronger.
 
 WHAT IS IN THE GAME
-• 4 heroes, each with their own starting weapon and strengths
-• 8 weapons, each with an evolved form to discover
+• 8 heroes, each with their own starting weapon, strengths and special skill
+• 12 weapons, each with an evolved form to discover
 • 8 passives that shape your build and unlock evolutions
 • 3 stages: Hollow Woods, Drowned Crypt and Ashen Throne
 • 3 bosses
