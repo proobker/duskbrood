@@ -47,8 +47,7 @@ class MainActivity : Activity() {
             true
         }
         view.setOnApplyWindowInsetsListener { _, ins ->
-            val cut = if (Build.VERSION.SDK_INT >= 28) ins.displayCutout else null
-            val top = cut?.safeInsetTop ?: 0
+            val top = if (Build.VERSION.SDK_INT >= 28) ins.displayCutout?.safeInsetTop ?: 0 else 0
             view.queueEvent { game.insetTop = top.toFloat() }
             ins
         }
@@ -61,6 +60,7 @@ class MainActivity : Activity() {
 
     private fun buzz(kind: Int) = runOnUiThread { view.performHapticFeedback(kind) }
 
+    @SuppressLint("GestureBackNavigation") // Android 13+ uses the callback registered in onCreate
     @Deprecated("Used below Android 13")
     override fun onBackPressed() = view.queueEvent { game.back() }
 

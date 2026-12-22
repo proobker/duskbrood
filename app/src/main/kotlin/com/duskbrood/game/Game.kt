@@ -560,7 +560,7 @@ class Game(
         g.spr(c.icon, left + 21, y + 29, if (c.icon.w > 12) 1.5f else 2f)
         g.text(c.title, left + 42, y + 7, BONE)
         if (c.weapon != null || c.passive != null)
-            g.text(if (c.nextLevel == 1) "New" else "Lv ${c.nextLevel}", left + col - 6, y + 7, if (c.nextLevel == 1) CYAN else GOLD, align = 1f)
+            g.text(if (c.nextLevel == 1) "New" else if (c.weapon != null && c.nextLevel > WEAPON_MAX) "Evolved!" else "Lv ${c.nextLevel}", left + col - 6, y + 7, if (c.nextLevel == 1) CYAN else GOLD, align = 1f)
         val ny = wrap(g, c.desc, left + 42, y + 20, col - 48, DIM)
         c.hint?.let { g.text(it, left + 42, min(ny + 2, y + 45), EMBER) }
     }
@@ -568,16 +568,17 @@ class Game(
     private fun chest(g: Gfx, wo: World) {
         g.rect(0f, 0f, w, h, 0xC00A0814.toInt())
         val a = t - opened
-        val cy = h * .27f
+        val cy = h * .17f
+        val row = min(62f, (h - cy - 106) / max(1, wo.chestLoot.size))
         g.spr(Spr.GLOW, w / 2, cy, 2f + min(a, 1f) * 2.5f, color = 0x90FFD75E.toInt(), rot = a)
         g.spr(Spr.CHEST, w / 2 + if (a < .7f) sin(a * 60) * 2 else 0f, cy, 3f)
         if (a < .7f) return
         g.text("Treasure!", w / 2, cy + 34, GOLD, 2f, .5f)
         for (i in wo.chestLoot.indices) if (a > .7f + i * .3f) {
-            val y = cy + 62 + i * 64
-            panel(g, left, y, col, 59f, edge = GOLD); card(g, wo.chestLoot[i], y)
+            val y = cy + 58 + i * row
+            panel(g, left, y, col, row - 3, edge = GOLD); card(g, wo.chestLoot[i], y)
         }
-        if (a > .8f + wo.chestLoot.size * .3f && button(g, "Take it", left, cy + 70 + max(1, wo.chestLoot.size) * 64, col, 34f, main = true)) { wo.closeChest(); opened = t }
+        if (a > .8f + wo.chestLoot.size * .3f && button(g, "Take it", left, cy + 62 + wo.chestLoot.size * row, col, 34f, main = true)) { wo.closeChest(); opened = t }
     }
 
     private fun result(g: Gfx) {
