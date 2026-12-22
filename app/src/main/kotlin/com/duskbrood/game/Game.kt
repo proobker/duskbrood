@@ -245,7 +245,7 @@ class Game(
             val s = wo.shotSpr[i]
             if (ground(s) != ground) continue
             val k = wo.shotScale[i]
-            g.spr(s, wo.shotX[i], wo.shotY[i], if (wo.shotFlip[i]) -k else k, k, f, wo.shotRot[i], fade(-1, wo.shotAlpha[i]))
+            g.spr(s, wo.shotX[i], wo.shotY[i], if (wo.shotFlip[i]) -k else k, k, f, wo.shotRot[i], fade(-1, wo.shotAlpha[i] * if (ground) .55f else 1f))
         }
     }
 
@@ -282,7 +282,7 @@ class Game(
             val z = if (wo.foeElite[i]) 1.4f else 1f
             g.spr(Spr.SHADOW, x, y + s.h * z / 2, s.w * z / 16f)
             g.spr(s, x, y, if (wo.px < x) -z else z, z, (t * 5 + i * .37f).toInt(), 0f,
-                if (wo.foeElite[i]) 0xFFFFD890.toInt() else -1, if (wo.foeFlash[i] > 0) .85f else 0f)
+                if (wo.foeElite[i]) 0xFFFFD890.toInt() else -1, if (wo.foeFlash[i] > 0) .55f else 0f)
         }
         if (wo.phase != Phase.DEAD) {
             val s = wo.hero.spr
@@ -302,6 +302,7 @@ class Game(
 
     private fun hud(g: Gfx, wo: World) {
         if (hurtFlash > 0) g.rect(0f, 0f, w, h, fade(0x60E02030, hurtFlash))
+        g.rect(0f, 0f, w, top + 20, 0x90080610.toInt()); g.rect(0f, top + 20, w, 14f, 0x60080610)
         bar(g, 4f, top, w - 8, 5f, wo.xp / wo.xpNeed, CYAN)
         g.text("Lv ${wo.level}", 5f, top + 9, BONE)
         g.text(clock(min(wo.time, RUN_SECONDS).toInt()), w / 2, top + 9, BONE, 2f, .5f)
@@ -315,6 +316,7 @@ class Game(
         for (i in wo.passiveLevel.indices) if (wo.passiveLevel[i] > 0) { g.spr(Passive.entries[i].icon, x + 6, top + 41, .6f); x += 13 }
         val b = wo.bossIndex()
         if (b >= 0) {
+            g.rect(0f, h - 34, w, 34f, 0x90080610.toInt())
             g.text(when (wo.foeType[b]) { Foe.STAG -> "The Hollow Stag"; Foe.WIDOW -> "The Weeping Widow"; else -> "The Duskbrood" }, w / 2, h - 30, BONE, align = .5f)
             bar(g, 20f, h - 18, w - 40, 6f, wo.foeHp[b] / wo.foeMaxHp[b], BLOOD)
         }
