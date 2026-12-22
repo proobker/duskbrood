@@ -10,7 +10,7 @@ This policy covers the Android game Duskbrood (`com.duskbrood.game`).
 - **No accounts, ads, analytics or purchases.** The game contains no advertising or tracking software.
 - **Saved progress.** Your progress and settings are saved in the game's private storage on your device. The developer cannot see them.
 - **Android backup.** If you have turned on backup in your device settings, Android may include the save file in your own device backup, for example in your Google account. Your backup provider runs that service under its own privacy policy. The developer has no access to it, and you can turn it off in your device settings.
-- **Permissions.** The game asks only to control vibration, for feedback during play.
+- **Permissions.** The game requests no Android permissions.
 
 ## Deleting your data
 
