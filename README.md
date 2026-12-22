@@ -1,5 +1,7 @@
 # Duskbrood
 
+![Duskbrood](store/feature-1024x500.png)
+
 A pixel-art swarm survival game for Android, built on its own engine. You only steer. Your weapons fire by themselves while the brood closes in, and you try to last until dawn.
 
 Kotlin and OpenGL ES 2.0. No game engine, no third-party libraries, no ads, no purchases, no internet access.
@@ -11,6 +13,13 @@ Kotlin and OpenGL ES 2.0. No game engine, no third-party libraries, no ads, no p
 - 8 passive items, 4 heroes, 3 stages, 10 permanent upgrades and 17 goals.
 - Gold is kept whether you win, lose or quit.
 - Sound, music, vibration and screen shake can each be switched off.
+
+<p>
+<img src="store/screenshots/1.png" width="24%" alt="Main menu">
+<img src="store/screenshots/2.png" width="24%" alt="Fighting the Weeping Widow in the Drowned Crypt">
+<img src="store/screenshots/3.png" width="24%" alt="Choosing a level-up card">
+<img src="store/screenshots/4.png" width="24%" alt="A chest evolving Ember Bolt into Inferno Volley">
+</p>
 
 ## Build it
 
