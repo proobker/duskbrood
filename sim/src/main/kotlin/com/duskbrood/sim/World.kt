@@ -27,7 +27,7 @@ enum class Foe(val spr: Spr, val boss: Boolean = false) {
 
 /** One card on the level-up screen. weapon == null && passive == null is the gold/heal fallback. */
 class Choice(val weapon: Weapon?, val passive: Passive?, val nextLevel: Int, val title: String, val desc: String,
-             val icon: Spr, /** "Evolves with X", or null */ val hint: String?)
+             val icon: Spr, /** "Evolve with X", or null */ val hint: String?)
 
 enum class Phase { PLAYING, LEVEL_UP, CHEST, DEAD, WON }
 
@@ -867,7 +867,7 @@ class World(val hero: Hero, val stage: Stage, val perks: IntArray, seed: Long, v
 
     private fun card(w: Weapon): Choice {
         val n = weaponLevel[w.ordinal] + 1
-        return Choice(w, null, n, w.title, if (n == 1) w.desc else STATS[w.ordinal].describe(n), w.icon, "Evolves with ${w.partner.title}")
+        return Choice(w, null, n, w.title, if (n == 1) w.desc else STATS[w.ordinal].describe(n), w.icon, "Evolve with ${w.partner.title}")
     }
 
     private fun card(p: Passive): Choice {

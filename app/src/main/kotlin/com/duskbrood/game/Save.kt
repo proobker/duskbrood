@@ -4,25 +4,25 @@ import android.content.Context
 import com.duskbrood.sim.*
 
 /** Things to aim for. Each pays gold once. */
-enum class Goal(val title: String, val gold: Int, val target: Int, val value: (Save) -> Int) {
-    FIRST_STEPS("Survive 2 minutes", 40, 120, { it.bestTime }),
-    SLAYER_1("Defeat 500 foes in total", 60, 500, { it.totalKills }),
-    LEVEL_15("Reach level 15", 60, 15, { it.bestLevel }),
-    HOLD_5("Survive 5 minutes", 100, 300, { it.bestTime }),
-    BOSS_1("Defeat a boss", 100, 1, { it.totalBosses }),
-    EVOLVE_1("Evolve a weapon", 150, 1, { it.totalEvos }),
-    RUNS_10("Play 10 runs", 100, 10, { it.runs }),
-    SLAYER_2("Defeat 5,000 foes in total", 200, 5000, { it.totalKills }),
-    HEROES_2("Own 2 heroes", 100, 2, { s -> Hero.entries.count { s.owns(it) } }),
-    BOSS_10("Defeat 10 bosses", 250, 10, { it.totalBosses }),
-    LEVEL_30("Reach level 30", 200, 30, { it.bestLevel }),
-    EVOLVE_10("Evolve 10 weapons", 300, 10, { it.totalEvos }),
-    WIN_WOODS("Cleanse the Hollow Woods", 300, 1, { it.wins(Stage.WOODS) }),
-    WIN_CRYPT("Cleanse the Drowned Crypt", 500, 1, { it.wins(Stage.CRYPT) }),
-    WIN_ASH("Claim the Ashen Throne", 1000, 1, { it.wins(Stage.ASH) }),
-    HEROES_4("Own 4 heroes", 400, 4, { s -> Hero.entries.count { s.owns(it) } }),
-    HEROES_8("Own every hero", 1000, 8, { s -> Hero.entries.count { s.owns(it) } }),
-    SLAYER_3("Defeat 50,000 foes in total", 1000, 50000, { it.totalKills }),
+enum class Goal(val icon: Spr, val title: String, val gold: Int, val target: Int, val value: (Save) -> Int) {
+    FIRST_STEPS(Spr.I_CLOCK, "Survive 2 minutes", 40, 120, { it.bestTime }),
+    SLAYER_1(Spr.I_SKULL, "500 foes slain", 60, 500, { it.totalKills }),
+    LEVEL_15(Spr.I_STAR, "Reach level 15", 60, 15, { it.bestLevel }),
+    HOLD_5(Spr.I_CLOCK, "Survive 5 minutes", 100, 300, { it.bestTime }),
+    BOSS_1(Spr.I_CROWN, "Defeat a boss", 100, 1, { it.totalBosses }),
+    EVOLVE_1(Spr.W_BOLT, "Evolve a weapon", 150, 1, { it.totalEvos }),
+    RUNS_10(Spr.I_SWORDS, "Play 10 runs", 100, 10, { it.runs }),
+    SLAYER_2(Spr.I_SKULL, "5,000 foes slain", 200, 5000, { it.totalKills }),
+    HEROES_2(Spr.I_HELM, "Own 2 heroes", 100, 2, { s -> Hero.entries.count { s.owns(it) } }),
+    BOSS_10(Spr.I_CROWN, "Defeat 10 bosses", 250, 10, { it.totalBosses }),
+    LEVEL_30(Spr.I_STAR, "Reach level 30", 200, 30, { it.bestLevel }),
+    EVOLVE_10(Spr.W_BOLT, "Evolve 10 weapons", 300, 10, { it.totalEvos }),
+    WIN_WOODS(Spr.I_MAP, "Cleanse Hollow Woods", 300, 1, { it.wins(Stage.WOODS) }),
+    WIN_CRYPT(Spr.I_MAP, "Cleanse Drowned Crypt", 500, 1, { it.wins(Stage.CRYPT) }),
+    WIN_ASH(Spr.I_MAP, "Claim Ashen Throne", 1000, 1, { it.wins(Stage.ASH) }),
+    HEROES_4(Spr.I_HELM, "Own 4 heroes", 400, 4, { s -> Hero.entries.count { s.owns(it) } }),
+    HEROES_8(Spr.I_HELM, "Own every hero", 1000, 8, { s -> Hero.entries.count { s.owns(it) } }),
+    SLAYER_3(Spr.I_SKULL, "50,000 foes slain", 1000, 50000, { it.totalKills }),
 }
 
 class Save(ctx: Context) {
