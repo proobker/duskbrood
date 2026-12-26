@@ -21,9 +21,14 @@ enum class Goal(val icon: Spr, val title: String, val gold: Int, val target: Int
     WIN_CRYPT(Spr.I_MAP, "Cleanse Drowned Crypt", 500, 1, { it.wins(Stage.CRYPT) }),
     WIN_ASH(Spr.I_MAP, "Claim Ashen Throne", 1000, 1, { it.wins(Stage.ASH) }),
     HEROES_4(Spr.I_HELM, "Own 4 heroes", 400, 4, { s -> Hero.entries.count { s.owns(it) } }),
-    HEROES_8(Spr.I_HELM, "Own every hero", 1000, 8, { s -> Hero.entries.count { s.owns(it) } }),
+    HEROES_8(Spr.I_HELM, "Own 8 heroes", 1000, 8, { s -> Hero.entries.count { s.owns(it) } }),
+    HEROES_ALL(Spr.I_HELM, "Own every hero", 3000, Hero.entries.size, { s -> Hero.entries.count { s.owns(it) } }),
+    UPGRADES_ALL(Spr.I_ANVIL, "Fully upgrade a hero", 1500, UPGRADES, { s -> Hero.entries.maxOf { s.upgraded(it) } }),
     SLAYER_3(Spr.I_SKULL, "50,000 foes slain", 1000, 50000, { it.totalKills }),
 }
+
+/** What the Upgrades screen lists for a hero: 25 for that hero and one per [Perk]. */
+val UPGRADES = 25 + Perk.entries.size
 
 class Save(ctx: Context) {
     private val p = ctx.getSharedPreferences("save", Context.MODE_PRIVATE)
@@ -57,12 +62,39 @@ class Save(ctx: Context) {
         return true
     }
 
+    /** One bit per upgrade the hero owns. */
+    fun upgrades(h: Hero) = p.getInt("ups_${h.name}", 0)
+    fun has(h: Hero, i: Int) = upgrades(h) ushr i and 1 == 1
+    /** How many of the [UPGRADES] are maxed. */
+    fun upgraded(h: Hero) = Integer.bitCount(upgrades(h)) + Perk.entries.count { rank(it) >= it.max }
+    /** Name and price of the cheapest upgrade the chosen hero still lacks. */
+    fun nextUpgrade(): Pair<String, Int>? =
+        (hero.upgrades.filterIndexed { i, _ -> !has(hero, i) }.map { it.title to it.cost } + Perk.entries.filter { rank(it) < it.max }.map { it.title to price(it) }).minByOrNull { it.second }
+    fun buy(h: Hero, i: Int): Boolean {
+        if (!owns(h) || has(h, i) || gold < h.upgrades[i].cost) return false
+        p.edit().putInt("gold", gold - h.upgrades[i].cost).putInt("ups_${h.name}", upgrades(h) or (1 shl i)).apply()
+        return true
+    }
+
+    fun refund(h: Hero, i: Int): Boolean {
+        if (!has(h, i)) return false
+        p.edit().putInt("gold", gold + refundOf(h.upgrades[i].cost)).putInt("ups_${h.name}", upgrades(h) and (1 shl i).inv()).apply()
+        return true
+    }
+
     fun rank(k: Perk) = p.getInt("perk_${k.name}", 0)
     fun price(k: Perk) = k.baseCost * (rank(k) + 1)
     fun buy(k: Perk): Boolean {
         val cost = price(k)
         if (rank(k) >= k.max || gold < cost) return false
         p.edit().putInt("gold", gold - cost).putInt("perk_${k.name}", rank(k) + 1).apply()
+        return true
+    }
+    /** What the last rank bought cost. */
+    fun paid(k: Perk) = k.baseCost * rank(k)
+    fun refund(k: Perk): Boolean {
+        if (rank(k) <= 0) return false
+        p.edit().putInt("gold", gold + refundOf(paid(k))).putInt("perk_${k.name}", rank(k) - 1).apply()
         return true
     }
     fun perks() = IntArray(Perk.entries.size) { rank(Perk.entries[it]) }

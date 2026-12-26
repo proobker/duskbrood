@@ -65,6 +65,35 @@ class WorldTest {
         }
     }
 
+    @Test fun everyHeroHas25Upgrades() {
+        assertEquals(20, Hero.entries.size)
+        for (he in Hero.entries) {
+            assertEquals(25, he.upgrades.size); assertEquals("$he", 25, he.upgrades.map { it.title }.toSet().size)
+            for (u in he.upgrades) assertTrue("$he ${u.title}: ${u.desc}", u.amount > 0f && u.desc.length < 70 && '#' !in u.desc)
+        }
+        assertEquals("Attack 60% faster for 4 seconds after Tempest", Hero.STORM.upgrades[19].desc)
+        assertEquals("Lantern Flare goes off twice", Hero.WARDEN.upgrades[24].desc)
+    }
+
+    @Test fun totalsAddUp() {
+        val sun = Hero.SUN; val mend = sun.upgrades.indices.filter { sun.upgrades[it].stat == Stat.REGEN }.fold(0) { m, i -> m or (1 shl i) }
+        assertEquals("Heal 0.5 health per second", Stat.REGEN.say(sun.bonus(mend, Stat.REGEN), sun))
+        assertEquals("+15% damage", Stat.DAMAGE.say(sun.bonus(ALL_UPS, Stat.DAMAGE), sun))
+        assertEquals("+20% damage", Perk.DAMAGE.at(4)); assertEquals("Attack 8% faster", Perk.COOLDOWN.at(2)); assertEquals(Perk.REVIVE.desc, Perk.REVIVE.at(1))
+    }
+
+    @Test fun refundLosesAQuarter() {
+        assertEquals(30, refundOf(40)); assertEquals(412, refundOf(550)); assertEquals(600, refundOf(800))
+        for (h in Hero.entries) for (u in h.upgrades) assertTrue(refundOf(u.cost) in 1 until u.cost)
+    }
+
+    @Test fun skillGoesOffTwice() {
+        val w = World(Hero.HUNT, Stage.WOODS, noPerks(), 7, NoEvents, 1 shl 24); w.weaponLevel.fill(0); w.hp = 1e5f; w.maxHp = 1e5f
+        w.useSkill(); w.update(DT); assertEquals(9, w.shotCount)
+        var most = 0; repeat(60) { w.update(DT); most = maxOf(most, w.shotCount) }
+        assertTrue("$most", most > 9)
+    }
+
     @Test fun deepFreezeStopsFoes() {
         val w = world(hero = Hero.FROST); w.weaponLevel.fill(0)
         w.spawnForTest(Foe.KNIGHT, w.px + 80f, w.py); val i = w.foeCount - 1

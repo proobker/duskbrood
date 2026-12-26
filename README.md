@@ -10,8 +10,9 @@ Kotlin and OpenGL ES 2.0. No game engine, no third-party libraries, no ads, no p
 
 - 10-minute runs with three bosses. Each level-up offers three cards.
 - 12 weapons. Each one evolves if you max it, hold its partner item and open a chest.
-- 8 heroes, each with a starting weapon and a skill you tap to use.
-- 8 passive items, 3 stages, 10 permanent upgrades and 18 goals.
+- 20 heroes, each with a starting weapon, a strength and a skill you tap to use.
+- 35 permanent upgrades per hero: 10 of their own, 15 bought for each hero and 10 that help every hero. Refunds return 75% of the gold.
+- 8 passive items, 3 stages and 20 goals.
 - Gold is kept whether you win, lose or quit.
 - Sound, music, vibration and screen shake can each be switched off.
 

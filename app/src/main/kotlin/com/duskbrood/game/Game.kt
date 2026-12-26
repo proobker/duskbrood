@@ -61,6 +61,16 @@ class Game(
     private var endTimer = 0f
     private var banishing = false
     private var viewing = save.hero  // the hero shown on the Heroes screen
+    private var scroll = 0f          // how far the Upgrades list is moved up
+    private var fling = 0f           // its speed after the finger lets go
+    private var listH = 0f
+    private var glide = -1f          // where a tab sends the list, or -1
+    private val groupY = FloatArray(3)
+    private var asked: Any? = null   // the upgrade whose refund waits for a second tap
+    private var askedAt = 0f
+    private var refundedAt = -9f     // an extra tap right after a refund must not buy it back
+    private var picked: Any? = null  // the upgrade shown below the list
+    private val roster = Hero.entries.sortedBy { it.cost }
     private var bannerText = ""
     private var bannerUntil = 0f
     private var hurtFlash = 0f
@@ -112,9 +122,10 @@ class Game(
         val ux = x / scale; val uy = y / scale
         when (kind) {
             0 -> if (onSkill(ux, uy)) world!!.useSkill() else if (finger == -1) {
-                finger = id; downX = ux; downY = uy; curX = ux; curY = uy; stickX = ux; stickY = uy; downAt = t; dragged = false
+                finger = id; downX = ux; downY = uy; curX = ux; curY = uy; stickX = ux; stickY = uy; downAt = t; dragged = false; fling = 0f; glide = -1f
             }
             1 -> if (id == finger) {
+                if (dragged && screen == Screen.UPGRADES) { scroll += curY - uy; fling = (fling + (curY - uy) / max(frameDt, .008f)) / 2 }
                 curX = ux; curY = uy
                 if (hypot(ux - downX, uy - downY) > 8f) dragged = true
                 val d = hypot(ux - stickX, uy - stickY)
@@ -136,14 +147,14 @@ class Game(
     private fun onSkill(x: Float, y: Float) = screen == Screen.PLAY && !paused && world?.phase == Phase.PLAYING && hypot(x - skillX, y - skillY) < 24f
 
     private fun go(s: Screen) {
-        viewing = save.hero
+        viewing = save.hero; scroll = 0f; fling = 0f; glide = -1f; picked = null; asked = null
         if (screen == Screen.PLAY || (screen == Screen.RESULT && s != Screen.RESULT)) audio.music(R.raw.music_menu)
         fx.clear(); entered = t; boughtAt = -9f
         screen = s; opened = t; world = if (s == Screen.RESULT) world else null
     }
 
     private fun startRun() {
-        world = World(save.hero, save.stage, save.perks(), System.nanoTime(), this)
+        world = World(save.hero, save.stage, save.perks(), System.nanoTime(), this, save.upgrades(save.hero))
         fx.clear()
         screen = Screen.PLAY; opened = t; entered = t; paused = false; acc = 0f; lastPhase = Phase.PLAYING; endTimer = 0f
         banishing = false; bannerUntil = 0f; hurtFlash = 0f; shake = 0f; finger = -1
@@ -363,7 +374,7 @@ class Game(
         panel(g, skillX - 16, skillY - 16, 32f, 32f, edge = if (ready) GOLD else EDGE)
         g.spr(wo.hero.weapon.icon, skillX, skillY, 1.5f, color = if (ready) -1 else 0xFF5A5278.toInt())
         if (!ready) {
-            g.rect(skillX - 15, skillY + 13, 30 * (1 - wo.skillT / wo.hero.skillCd), 2f, EMBER)
+            g.rect(skillX - 15, skillY + 13, 30 * (1 - wo.skillT / wo.skillCd), 2f, EMBER)
             g.text("${wo.skillT.toInt() + 1}", skillX, skillY - 4, BONE, align = .5f)
         }
         if (finger != -1) {
@@ -458,14 +469,20 @@ class Game(
         }
     }
 
-    private fun wrap(g: Gfx, s: String, x: Float, y: Float, maxW: Float, color: Int): Float {
-        var line = ""; var cy = y
+    private fun lines(g: Gfx, s: String, maxW: Float): List<String> {
+        val out = ArrayList<String>(); var line = ""
         for (word in s.split(' ')) {
             val next = if (line.isEmpty()) word else "$line $word"
-            if (g.textWidth(next) > maxW && line.isNotEmpty()) { g.text(line, x, cy, color); cy += 10; line = word } else line = next
+            if (g.textWidth(next) > maxW && line.isNotEmpty()) { out += line; line = word } else line = next
         }
-        g.text(line, x, cy, color)
-        return cy + 10
+        out += line
+        return out
+    }
+
+    private fun wrap(g: Gfx, s: String, x: Float, y: Float, maxW: Float, color: Int): Float {
+        var cy = y
+        for (line in lines(g, s, maxW)) { g.text(line, x, cy, color); cy += 10 }
+        return cy
     }
 
     /** Menus sit in a centred column so tablets look right too. */
@@ -533,7 +550,7 @@ class Game(
         if (button(g, "Heroes", left, y, half, icon = Spr.I_HELM)) go(Screen.HEROES)
         if (button(g, "Stages", left + half + 6, y, half, icon = Spr.I_MAP)) go(Screen.STAGES)
         y += 30; rise(g, 4)
-        val canBuy = Perk.entries.any { save.rank(it) < it.max && save.gold >= save.price(it) }
+        val canBuy = save.nextUpgrade().let { it != null && save.gold >= it.second }
         if (button(g, "Upgrades", left, y, half, icon = Spr.I_ANVIL)) go(Screen.UPGRADES)
         if (canBuy) g.spr(Spr.PIXEL, left + half - 5, y + 5 - if (calm) 0f else abs(sin(t * 3)) * 3, 5f, rot = .785f, color = EMBER)
         if (button(g, "Goals", left + half + 6, y, half, icon = Spr.I_CHALICE)) go(Screen.GOALS)
@@ -551,20 +568,23 @@ class Game(
         backdrop(g); header(g, "Heroes", Spr.I_HELM)
         val cw = (col - 12) / 4
         val y0 = top + 50
-        for ((i, he) in Hero.entries.withIndex()) {
-            val x = left + i % 4 * (cw + 4); val y = y0 + i / 4 * 56
-            rise(g, i)
-            if (press(g, x, y, cw, 52f, if (viewing == he) EMBER else EDGE) {
+        val rows = (roster.size + 3) / 4
+        val rh = min(56f, floor((h - 36 - y0 - 152) / rows)); val ch = rh - 4   // short screens get smaller cells
+        val z = (floor(ch / 10) / 2).coerceIn(1f, 2f)
+        for ((i, he) in roster.withIndex()) {
+            val x = left + i % 4 * (cw + 4); val y = y0 + i / 4 * rh
+            rise(g, i / 2)
+            if (press(g, x, y, cw, ch, if (viewing == he) EMBER else EDGE) {
                 val glad = if (bought == he) 1f - since(boughtAt, .5f) else 0f
-                g.spr(he.spr, x + cw / 2, y + 24, 2f + glad * .5f, frame = if (viewing == he) (t * 6).toInt() else 0, color = if (save.owns(he)) -1 else 0xFF5A5080.toInt(), flash = glad)
-                if (!save.owns(he)) g.spr(Spr.I_LOCK, x + cw - 10, y + 42)
-                if (save.hero == he) g.rect(x + 4, y + 47, cw - 8, 2f, GREEN)
-                if (viewing == he) corners(g, x, y, cw, 52f)
+                g.spr(he.spr, x + cw / 2, y + ch / 2 - 1, z + glad * .5f, frame = if (viewing == he) (t * 6).toInt() else 0, color = if (save.owns(he)) -1 else 0xFF5A5080.toInt(), flash = glad)
+                if (!save.owns(he)) g.spr(Spr.I_LOCK, x + cw - 9, y + ch - 9, if (z < 2f) .75f else 1f)
+                if (save.hero == he) g.rect(x + 4, y + ch - 4, cw - 8, 2f, GREEN)
+                if (viewing == he) corners(g, x, y, cw, ch)
             }) viewing = he
         }
-        rise(g, 9)
+        rise(g, 11)
         val he = viewing
-        val y = y0 + 114
+        val y = y0 + rows * rh
         panel(g, left, y, col, 114f)
         g.text(he.title, left + 8, y + 7, BONE)
         if (!save.owns(he)) price(g, he.cost, left + col - 8, y + 7)
@@ -573,7 +593,7 @@ class Game(
         g.text(he.weapon.title, left + 30, y + 34, CYAN); g.text(he.weapon.desc, left + 30, y + 46, DIM)
         g.text("Skill: ${he.skill}", left + 8, y + 64, EMBER); g.text("${he.skillCd.toInt()}s", left + col - 8, y + 64, DIM, align = 1f)
         wrap(g, he.skillDesc, left + 8, y + 77, col - 16, DIM)
-        val by = y + 120
+        val by = y + 118
         when {
             save.hero == he -> button(g, "Chosen", left, by, col, 30f, on = false, icon = Spr.I_CHECK)
             save.owns(he) -> if (button(g, "Choose", left, by, col, 30f, main = true, icon = Spr.I_HELM)) save.hero = he
@@ -581,7 +601,7 @@ class Game(
             button(g, "Unlock", left, by, col, 30f, main = true, icon = Spr.I_LOCK) -> if (save.buy(he)) {
                 save.hero = he; save.payGoals(); audio.play(Sfx.EVOLVE)
                 bought = he; boughtAt = t
-                pop(left + he.ordinal % 4 * (cw + 4) + cw / 2, y0 + he.ordinal / 4 * 56 + 24, 50, GOLD)
+                val i = roster.indexOf(he); pop(left + i % 4 * (cw + 4) + cw / 2, y0 + i / 4 * rh + ch / 2, 50, GOLD)
             }
         }
         backButton(g)
@@ -611,31 +631,136 @@ class Game(
         backButton(g)
     }
 
-    private fun upgrades(g: Gfx) {
-        backdrop(g); header(g, "Upgrades", Spr.I_ANVIL)
-        val y0 = top + 52
-        val rh = min(34f, (h - 44 - y0) / Perk.entries.size)
-        for ((i, k) in Perk.entries.withIndex()) {
-            val y = y0 + i * rh
-            val r = save.rank(k)
-            val full = r >= k.max
-            val can = !full && save.gold >= save.price(k)
-            val m = y + (rh - 3) / 2
-            val glad = if (bought == k) 1f - since(boughtAt, .4f) else 0f
-            rise(g, i)
-            if (press(g, left, y, col, rh - 3, if (can) EMBER else EDGE) {
-                if (glad > 0f) g.rect(left + 1, y + 1, col - 2, rh - 5, fade(EMBER, glad * .6f))
-                g.spr(k.icon, left + 13, m, (if (k == Perk.REVIVE) .8f else 1f) + glad * .6f)
-                g.text(k.title, left + 26, m - 11, BONE)
-                g.text(k.desc, left + 26, m + 1, DIM)
-                if (full) g.text("Max", left + col - 6, m - 11, GREEN, align = 1f) else price(g, save.price(k), left + col - 6, m - 11)
-                for (p in 0 until k.max) {
-                    val grow = if (p == r - 1) glad * 2 else 0f
-                    g.rect(left + col - 6 - (k.max - p) * 6 - grow, m + 4 - grow, 4 + grow * 2, 4 + grow * 2, if (p < r) EMBER else 0xFF3A3358.toInt())
-                }
-            } && save.buy(k)) { audio.play(Sfx.LEVEL); bought = k; boughtAt = t; pop(left + 13, m, 24, EMBER) }
+    /** One line of the Upgrades screen. [now] is what the ranks owned give in total, null for nothing yet; [next] is the total after buying, [back] the gold a refund of the last rank returns. */
+    private class Offer(val key: Any, val group: Int, val icon: Spr, val title: String, val desc: String, val rank: Int, val max: Int, val cost: Int,
+                        val now: String?, val next: String, val back: Int, val refund: () -> Boolean, val buy: () -> Boolean) { val full get() = rank >= max }
+
+    /** The hero's own upgrades, then the basic ones, then those that help every hero. */
+    private fun offers(he: Hero): List<Offer> {
+        val owned = save.upgrades(he)
+        val mine = he.upgrades.mapIndexed { i, u ->
+            val sum = he.bonus(owned, u.stat); val has = save.has(he, i)
+            Offer(u, if (isOwn(i)) 0 else 1, u.icon, u.title, u.desc, if (has) 1 else 0, 1, u.cost,
+                if (sum > 0f) u.stat.say(sum, he) else null, u.stat.say(sum + if (has) 0f else u.amount, he), refundOf(u.cost), { save.refund(he, i) }) { save.buy(he, i) }
         }
-        backButton(g)
+        return mine.sortedBy { it.group } + Perk.entries.map { k ->
+            val r = save.rank(k); Offer(k, 2, k.icon, k.title, k.desc, r, k.max, save.price(k), if (r > 0) k.at(r) else null, k.at(min(r + 1, k.max)), refundOf(save.paid(k)), { save.refund(k) }) { save.buy(k) }
+        }
+    }
+
+    private val groupColor = intArrayOf(CYAN, EMBER, GOLD)
+
+    private fun upgrades(g: Gfx) {
+        val he = save.hero
+        val all = offers(he)
+        fun best(l: List<Offer>) = (l.firstOrNull { !it.full && save.gold >= it.cost } ?: l.firstOrNull { !it.full } ?: l[0]).key
+        if (all.none { it.key == picked }) picked = best(all)
+        backdrop(g); header(g, "Upgrades", Spr.I_ANVIL)
+
+        // who this is for, and how far along
+        rise(g, 0)
+        val yh = top + 47
+        panel(g, left, yh, col, 28f)
+        g.spr(Spr.GLOW, left + 16, yh + 14, .45f, color = 0x70FFB060)
+        g.spr(he.spr, left + 16, yh + 13, frame = if (calm) 0 else (t * 6).toInt())
+        g.text(he.title, left + 32, yh + 5, BONE)
+        val done = save.upgraded(he)
+        g.text("$done of $UPGRADES", left + col - 8, yh + 5, if (done == UPGRADES) GREEN else DIM, align = 1f)
+        bar(g, left + 33, yh + 19, col - 42, 4f, done / UPGRADES.toFloat() * since(opened + .1f, .6f), GREEN)
+
+        // the tabs only move the list, so nothing is ever hidden behind them
+        val yt = yh + 32; val tw = (col - 8) / 3
+        val names = arrayOf("This hero", "Basics", "All heroes")
+        rise(g, 1)
+        val here = (2 downTo 0).firstOrNull { scroll + 12 >= groupY[it] } ?: 0
+        for (k in 0..2) {
+            val x = left + k * (tw + 4); val on = here == k; val list = all.filter { it.group == k }
+            if (press(g, x, yt, tw, 26f, if (on) groupColor[k] else EDGE) {
+                g.text(names[k], x + tw / 2, yt + 4, if (on) BONE else DIM, align = .5f)
+                g.text("${list.count { it.full }}/${list.size}", x + tw / 2, yt + 14, if (on) groupColor[k] else DIM, align = .5f)
+                if (list.any { !it.full && save.gold >= it.cost }) g.spr(Spr.PIXEL, x + tw - 7, yt + 18, 3f, rot = .785f, color = EMBER)
+            }) { glide = groupY[k]; fling = 0f; picked = best(list); asked = null }
+        }
+
+        val yb = h - 38; val yd = yb - 80                         // buttons, and the details above them
+        val y0 = yt + 30; val y1 = yd - 4; val view = y1 - y0
+        if (glide >= 0f) { scroll += (glide - scroll) * (if (calm) 1f else min(1f, frameDt * 12)); if (abs(glide - scroll) < .5f) glide = -1f }
+        if (finger == -1) { scroll += fling * frameDt; fling *= max(0f, 1f - 4 * frameDt) }
+        scroll = scroll.coerceIn(0f, max(0f, listH - view))
+        val tap = tapY; if (tap < y0 || tap >= y1) tapY = -1f     // hidden parts of a row cannot be tapped
+        g.clip(y0, y1)
+        var y = y0 - scroll; var last = -1
+        for ((n, o) in all.withIndex()) {
+            rise(g, n + 2)
+            if (o.group != last) {
+                last = o.group; groupY[last] = y + scroll - y0
+                val c = groupColor[last]
+                g.text(when (last) { 0 -> "Only ${he.title} has these"; 1 -> "Bought for each hero"; else -> "Bought once, help every hero" }, left + 2, y + 3, c)
+                g.rect(left, y + 14, col, 1f, fade(c, .5f))
+                y += 18
+            }
+            val dw = col - 36 - max(34f, o.max * 6f + 6)
+            val rh = 25f + 10 * lines(g, o.desc, dw).size
+            if (y + rh > y0 && y < y1 + 16) row(g, o, y, rh, dw)
+            y += rh
+        }
+        g.unclip()
+        listH = y + scroll - y0; tapY = tap
+        shift(g, 0f)
+        if (listH > view) g.rect(left + col + 2, y0 + scroll / listH * view, 2f, view * view / listH, EDGE)
+
+        // what the picked one gives, and the only place that spends gold
+        val o = all.first { it.key == picked }
+        val glad = if (bought == o.key) 1f - since(boughtAt, .4f) else 0f
+        panel(g, left, yd, col, 76f, edge = groupColor[o.group])
+        if (glad > 0f) g.rect(left + 1, yd + 1, col - 2, 74f, fade(EMBER, glad * .4f))
+        tile(g, o, left + 15, yd + 15, 1f + glad * .4f)
+        g.text(o.title, left + 30, yd + 6, BONE)
+        g.text(if (o.full) "Max" else "Rank ${o.rank}/${o.max}", left + col - 8, yd + 6, if (o.full) GREEN else DIM, align = 1f)
+        g.text(if (o.group == 2) "Helps every hero" else "Helps only ${he.title}", left + 30, yd + 17, groupColor[o.group])
+        var ty = yd + 32
+        g.text("Now", left + 8, ty, DIM); ty = wrap(g, o.now ?: "Nothing yet", left + 38, ty, col - 46, if (o.now != null) BONE else DIM) + 1
+        if (!o.full) { g.text("Next", left + 8, ty, GREEN); wrap(g, o.next, left + 38, ty, col - 46, GREEN) }
+
+        if (button(g, "Back", left, yb, 62f, 32f, icon = Spr.I_BACK)) return go(Screen.MENU)
+        var bx = left + 66; var bw = col - 66
+        if (o.rank > 0) {                                         // asks twice, because a quarter of the gold is lost
+            val sure = asked == o.key && t < askedAt + 3f
+            val rw = if (o.full) bw else 58f
+            if (press(g, bx, yb, rw, 32f, if (sure) BLOOD else EDGE, if (sure) 0xFF4A1420.toInt() else PANEL) {
+                g.text(if (!sure) "Refund" else if (o.full) "Tap again to refund" else "Sure?", bx + rw / 2, yb + 6, BONE, align = .5f)
+                g.text("+${o.back}", bx + rw / 2 + 5, yb + 17, GOLD, align = .5f); g.spr(Spr.COIN, bx + rw / 2 - g.textWidth("+${o.back}") / 2 - 3, yb + 21)
+            }) {
+                if (!sure) { asked = o.key; askedAt = t } else if (o.refund()) { asked = null; refundedAt = t; audio.play(Sfx.COIN); pop(bx + rw / 2, yb + 16, 20, GOLD) }
+                return
+            }
+            bx += rw + 4; bw -= rw + 4
+        }
+        when {
+            o.full -> {}
+            save.gold < o.cost -> button(g, "Need ${o.cost - save.gold} more", bx, yb, bw, 32f, on = false, icon = Spr.I_LOCK)
+            button(g, "Buy ${o.cost}", bx, yb, bw, 32f, main = true, icon = Spr.COIN) -> if (t > refundedAt + .8f && o.buy()) {
+                audio.play(Sfx.LEVEL); save.payGoals(); bought = o.key; boughtAt = t; pop(left + 15, yd + 15, 24, EMBER)
+            }
+        }
+    }
+
+    private fun tile(g: Gfx, o: Offer, x: Float, y: Float, k: Float = 1f) {
+        panel(g, x - 10, y - 10, 20f, 20f, BG, if (o.rank > 0) groupColor[o.group] else EDGE)
+        g.spr(o.icon, x, y, (if (o.icon.h > 16) .8f else 1f) * k)
+    }
+
+    private fun row(g: Gfx, o: Offer, y: Float, rh: Float, dw: Float) {
+        val can = !o.full && save.gold >= o.cost; val on = o.key == picked
+        if (press(g, left, y, col, rh - 3, if (on) groupColor[o.group] else EDGE, if (o.full) 0xFF16261F.toInt() else if (on) 0xFF2A2348.toInt() else PANEL) {
+            tile(g, o, left + 14, y + (rh - 3) / 2)
+            g.text(o.title, left + 29, y + 5, if (o.full || can) BONE else DIM)
+            wrap(g, o.desc, left + 29, y + 17, dw, DIM)
+            val r = left + col - 7
+            if (o.full) { g.text("Max", r - 13, y + 5, GREEN, align = 1f); g.spr(Spr.I_CHECK, r - 4, y + 9, .75f) } else price(g, o.cost, r, y + 5)
+            if (o.max > 1) for (p in 0 until o.max) g.rect(r - (o.max - p) * 6 + 2, y + 19, 4f, 4f, if (p < o.rank) EMBER else 0xFF3A3358.toInt())
+            if (on) corners(g, left, y, col, rh - 3)
+        }) { picked = o.key; asked = null }
     }
 
     private fun goals(g: Gfx) {
@@ -788,10 +913,10 @@ class Game(
             g.text("Next goal  ${min(goal.value(save), goal.target)}/${goal.target}", left, y, DIM)
             goalRow(g, goal, y + 12, 24f)
         }
-        val perk = Perk.entries.filter { save.rank(it) < it.max }.minByOrNull { save.price(it) }
-        if (perk != null) {
-            val need = save.price(perk) - save.gold
-            g.text(if (need <= 0) "You can afford an upgrade" else "$need gold until ${perk.title}", w / 2, y + 42, if (need <= 0) EMBER else DIM, align = .5f)
+        val next = save.nextUpgrade()
+        if (next != null) {
+            val need = next.second - save.gold
+            g.text(if (need <= 0) "You can afford an upgrade" else "$need gold until ${next.first}", w / 2, y + 42, if (need <= 0) EMBER else DIM, align = .5f)
         }
         val half = (col - 6) / 2
         if (button(g, "Play again", left, h - 108, col, 38f, main = true, icon = Spr.I_SWORDS)) return startRun()

@@ -114,6 +114,10 @@ class Gfx(assets: AssetManager) {
 
     fun camera(x: Float, y: Float, s: Float) { camX = x; camY = y; scale = s }
 
+    /** Draws only between [y0] and [y1], in art pixels, until [unclip]. */
+    fun clip(y0: Float, y1: Float) { flush(); glEnable(GL_SCISSOR_TEST); glScissor(0, (height - y1 * scale).toInt(), width.toInt(), ((y1 - y0) * scale).toInt()) }
+    fun unclip() { flush(); glDisable(GL_SCISSOR_TEST) }
+
     fun flush() {
         if (n == 0) return
         vbuf.position(0); vbuf.put(verts, 0, n * 4 * FLOATS); vbuf.position(0)
